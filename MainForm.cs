@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using OraoEmulator.WinForms.Controls;
 using OraoEmulator.WinForms.Emulation;
 using OraoEmulator.WinForms.IO;
@@ -10,6 +11,7 @@ public partial class MainForm : Form
     private readonly Bitmap _screenBitmap = new(OraoVideoRenderer.Width, OraoVideoRenderer.Height);
     private readonly HashSet<Keys> _pressedKeys = [];
     private readonly System.Windows.Forms.Timer _tickTimer;
+    private readonly Stopwatch _frameClock = Stopwatch.StartNew();
 
     private readonly Panel _topPanel;
     private readonly NonSelectableButton _btnSettings;
@@ -20,12 +22,17 @@ public partial class MainForm : Form
     private readonly ToolStripMenuItem _miZoom2x;
     private readonly ToolStripMenuItem _miZoom3x;
 
+    private readonly ToolStripMenuItem _miSpeed100;
+    private readonly ToolStripMenuItem _miSpeed50;
+    private readonly ToolStripMenuItem _miSpeed33;
+
     private readonly ToolStripMenuItem _miRom13;
     private readonly ToolStripMenuItem _miRom103;
     private readonly ToolStripMenuItem _miRom102;
     private readonly ToolStripMenuItem _miSoundEnabled;
 
     private int _screenScale = 3;
+    private double _cpuSpeedFactor = 1.0;
 
     public MainForm()
     {
@@ -69,7 +76,14 @@ public partial class MainForm : Form
         _miZoom3x = new ToolStripMenuItem("3x (768×768)", null, (_, _) => SetScreenScale(3));
         miZoomRoot.DropDownItems.AddRange([_miZoom1x, _miZoom2x, _miZoom3x]);
 
-        // Sekcija 2: Vrsta ROM-a
+        // Sekcija 2: Brzina CPU
+        var miSpeedRoot = new ToolStripMenuItem("Brzina CPU");
+        _miSpeed100 = new ToolStripMenuItem("100% (1.0 MHz)", null, (_, _) => SetCpuSpeed(1.0));
+        _miSpeed50 = new ToolStripMenuItem("50% (0.5 MHz)", null, (_, _) => SetCpuSpeed(0.5));
+        _miSpeed33 = new ToolStripMenuItem("33% (0.33 MHz)", null, (_, _) => SetCpuSpeed(0.33));
+        miSpeedRoot.DropDownItems.AddRange([_miSpeed100, _miSpeed50, _miSpeed33]);
+
+        // Sekcija 3: Vrsta ROM-a
         var miRomRoot = new ToolStripMenuItem("Vrsta ROM-a");
         _miRom13 = new ToolStripMenuItem("ORAO 13 (16 KB — ORAO13.ROM)", null, (_, _) => LoadPresetRom16K("ORAO13.ROM"));
         _miRom103 = new ToolStripMenuItem("ORAO 103 (BAS13 + CRT13)", null, (_, _) => LoadPresetRomPair("BAS13.ROM", "CRT13.ROM"));
@@ -83,34 +97,35 @@ public partial class MainForm : Form
             miRomCustom
         ]);
 
-        // Sekcija 3: Programi (TAP)
+        // Sekcija 4: Programi (TAP)
         var miLoadTap = new ToolStripMenuItem("Učitaj TAP...", null, (_, _) => LoadTapDialog());
 
-        // Sekcija 4: Zvuk
+        // Sekcija 5: Zvuk
         _miSoundEnabled = new ToolStripMenuItem("Zvuk (Beeper)", null, (_, _) =>
         {
             _machine.Audio.Enabled = !_machine.Audio.Enabled;
-            _miSoundEnabled?.Checked = _machine.Audio.Enabled;
-            _screenControl?.Focus();
+            _miSoundEnabled.Checked = _machine.Audio.Enabled;
+            _screenControl.Focus();
         })
         {
             Checked = true
         };
 
-        // Sekcija 5: Reset
+        // Sekcija 6: Reset
         var miWarmReset = new ToolStripMenuItem("Warm Reset", null, (_, _) =>
         {
             _machine.WarmReset();
-            _screenControl?.Focus();
+            _screenControl.Focus();
         });
         var miColdReset = new ToolStripMenuItem("Cold Reset", null, (_, _) =>
         {
             _machine.ColdReset();
-            _screenControl?.Focus();
+            _screenControl.Focus();
         });
 
         _settingsMenu.Items.AddRange([
             miZoomRoot,
+            miSpeedRoot,
             miRomRoot,
             miLoadTap,
             _miSoundEnabled,
@@ -132,6 +147,7 @@ public partial class MainForm : Form
         Controls.Add(_topPanel);
 
         SetScreenScale(3); // Inicijalno najveći ekran (3x)
+        SetCpuSpeed(1.0);  // Inicijalno 1.0 MHz
         LoadInitialEpromFiles();
 
         _tickTimer = new System.Windows.Forms.Timer { Interval = 20 }; // ~50 Hz osvežavanje
@@ -161,6 +177,15 @@ public partial class MainForm : Form
         _miZoom3x.Checked = _screenScale == 3;
 
         _screenControl.Invalidate();
+        _screenControl.Focus();
+    }
+
+    private void SetCpuSpeed(double factor)
+    {
+        _cpuSpeedFactor = factor;
+        _miSpeed100.Checked = Math.Abs(factor - 1.0) < 0.01;
+        _miSpeed50.Checked = Math.Abs(factor - 0.5) < 0.01;
+        _miSpeed33.Checked = Math.Abs(factor - 0.33) < 0.01;
         _screenControl.Focus();
     }
 
@@ -276,6 +301,7 @@ public partial class MainForm : Form
 
         if (dialog.ShowDialog(this) != DialogResult.OK)
         {
+            _pressedKeys.Clear();
             _screenControl.Focus();
             return;
         }
@@ -308,6 +334,7 @@ public partial class MainForm : Form
                     ushort inputVec = (ushort)(_machine.Memory[0x0214] | (_machine.Memory[0x0215] << 8));
                     if (touchesInputVector && inputVec is not (0xE500 or 0xFFFF or 0x0000))
                     {
+                        _machine.Memory[0x00FC] = 0; // briše poslednji taster iz CRT bafera
                         _machine.Cpu.Pc = inputVec;
                     }
                     else if (touchesOutputVector)
@@ -335,6 +362,8 @@ public partial class MainForm : Form
             MessageBox.Show(this, ex.Message, "Greška pri učitavanju TAP fajla", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
+        _pressedKeys.Clear();
+        _frameClock.Restart();
         _screenControl.Focus();
     }
 
@@ -350,10 +379,15 @@ public partial class MainForm : Form
 
     private void OnTimerTick(object? sender, EventArgs e)
     {
+        double elapsedSec = Math.Clamp(_frameClock.Elapsed.TotalSeconds, 0.005, 0.05);
+        _frameClock.Restart();
+
         _machine.UpdateKeyboardState(_pressedKeys.Contains);
 
-        // Pri auto-type unosu BASIC TAP programa ubrzaj takt da se učita za ~1-2s
-        int cycles = _machine.IsAutoTyping ? 250_000 : 20_000;
+        int cycles = _machine.IsAutoTyping
+            ? 250_000
+            : Math.Max(1_000, (int)Math.Round(elapsedSec * 1_000_000.0 * _cpuSpeedFactor));
+
         _machine.StepCycles(cycles);
 
         OraoVideoRenderer.Render(
