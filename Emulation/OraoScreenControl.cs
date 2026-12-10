@@ -81,3 +81,59 @@ public sealed class NonSelectableButton : Button
         Cursor = Cursors.Hand;
     }
 }
+
+public sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
+{
+    public DarkMenuRenderer() : base(new DarkColorTable())
+    {
+        RoundedEdges = false;
+    }
+
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        e.TextColor = e.Item.Enabled ? Color.FromArgb(230, 230, 230) : Color.FromArgb(120, 120, 120);
+        base.OnRenderItemText(e);
+    }
+
+    protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+    {
+        e.ArrowColor = Color.FromArgb(210, 210, 210);
+        base.OnRenderArrow(e);
+    }
+
+    protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+    {
+        var g = e.Graphics;
+        var rect = e.ImageRectangle;
+        using var pen = new Pen(Color.White, 2f);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.DrawLines(pen, [
+            new Point(rect.Left + 3, rect.Top + rect.Height / 2),
+            new Point(rect.Left + rect.Width / 2 - 1, rect.Bottom - 4),
+            new Point(rect.Right - 3, rect.Top + 4)
+        ]);
+    }
+
+    private sealed class DarkColorTable : ProfessionalColorTable
+    {
+        private static readonly Color Bg = Color.FromArgb(18, 18, 18);
+        private static readonly Color Hover = Color.FromArgb(42, 42, 42);
+        private static readonly Color Border = Color.FromArgb(60, 60, 60);
+
+        public override Color ToolStripDropDownBackground => Bg;
+        public override Color ImageMarginGradientBegin => Bg;
+        public override Color ImageMarginGradientMiddle => Bg;
+        public override Color ImageMarginGradientEnd => Bg;
+        public override Color MenuBorder => Border;
+        public override Color MenuItemBorder => Border;
+        public override Color MenuItemSelected => Hover;
+        public override Color MenuItemSelectedGradientBegin => Hover;
+        public override Color MenuItemSelectedGradientEnd => Hover;
+        public override Color MenuItemPressedGradientBegin => Hover;
+        public override Color MenuItemPressedGradientEnd => Hover;
+        public override Color SeparatorDark => Border;
+        public override Color SeparatorLight => Bg;
+        public override Color CheckBackground => Color.FromArgb(35, 35, 35);
+        public override Color CheckSelectedBackground => Hover;
+    }
+}

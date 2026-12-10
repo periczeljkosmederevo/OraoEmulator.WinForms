@@ -9,72 +9,110 @@ public partial class MainForm : Form
     private readonly HashSet<Keys> _pressedKeys = [];
     private readonly System.Windows.Forms.Timer _tickTimer;
 
+    private readonly Panel _topPanel;
+    private readonly NonSelectableButton _btnSettings;
+    private readonly ContextMenuStrip _settingsMenu;
     private readonly OraoScreenControl _screenControl;
-    private readonly Label _statusLabel;
+
+    private readonly ToolStripMenuItem _miZoom1x;
+    private readonly ToolStripMenuItem _miZoom2x;
+    private readonly ToolStripMenuItem _miZoom3x;
+
+    private readonly ToolStripMenuItem _miRom13;
+    private readonly ToolStripMenuItem _miRom103;
+    private readonly ToolStripMenuItem _miRom102;
+
+    private int _screenScale = 3;
 
     public MainForm()
     {
         Text = "ORAO Emulator — C# WinForms (.NET 10)";
         BackColor = Color.Black;
         ForeColor = Color.FromArgb(225, 225, 225);
-        ClientSize = new Size(560, 610);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         KeyPreview = true;
         DoubleBuffered = true;
 
-        var topPanel = new FlowLayoutPanel
+        _topPanel = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 44,
-            Padding = new Padding(8, 8, 8, 4),
-            BackColor = Color.Black,
-            WrapContents = false
+            Height = 40,
+            Padding = new Padding(10, 6, 10, 4),
+            BackColor = Color.Black
         };
 
-        var btnLoadRom = new NonSelectableButton { Text = "Učitaj ROM/CRT...", Width = 130, Height = 28 };
-        var btnWarmReset = new NonSelectableButton { Text = "Warm Reset", Width = 100, Height = 28 };
-        var btnColdReset = new NonSelectableButton { Text = "Cold Reset", Width = 100, Height = 28 };
-        _statusLabel = new Label
+        _btnSettings = new NonSelectableButton
         {
-            Text = "EPROM nije učitan",
-            AutoSize = true,
-            BackColor = Color.Black,
-            ForeColor = Color.FromArgb(180, 180, 180),
-            Padding = new Padding(10, 6, 0, 0)
+            Text = "Podešavanja ▾",
+            Width = 124,
+            Height = 28,
+            Location = new Point(10, 6)
         };
 
-        btnLoadRom.Click += (_, _) =>
+        _settingsMenu = new ContextMenuStrip
         {
-            LoadRomOrCrtDialog();
-            _screenControl.Focus();
+            Renderer = new DarkMenuRenderer(),
+            ShowCheckMargin = true,
+            ShowImageMargin = false,
+            BackColor = Color.FromArgb(18, 18, 18),
+            ForeColor = Color.FromArgb(230, 230, 230)
         };
 
-        btnWarmReset.Click += (_, _) =>
+        // Sekcija 1: Ekran (Zoom)
+        var miZoomRoot = new ToolStripMenuItem("Ekran (Zoom)");
+        _miZoom1x = new ToolStripMenuItem("1x (256×256)", null, (_, _) => SetScreenScale(1));
+        _miZoom2x = new ToolStripMenuItem("2x (512×512)", null, (_, _) => SetScreenScale(2));
+        _miZoom3x = new ToolStripMenuItem("3x (768×768)", null, (_, _) => SetScreenScale(3));
+        miZoomRoot.DropDownItems.AddRange([_miZoom1x, _miZoom2x, _miZoom3x]);
+
+        // Sekcija 2: Vrsta ROM-a
+        var miRomRoot = new ToolStripMenuItem("Vrsta ROM-a");
+        _miRom13 = new ToolStripMenuItem("ORAO 13 (16 KB — ORAO13.ROM)", null, (_, _) => LoadPresetRom16K("ORAO13.ROM"));
+        _miRom103 = new ToolStripMenuItem("ORAO 103 (BAS13 + CRT13)", null, (_, _) => LoadPresetRomPair("BAS13.ROM", "CRT13.ROM"));
+        _miRom102 = new ToolStripMenuItem("ORAO 102 (BAS12 + CRT12)", null, (_, _) => LoadPresetRomPair("BAS12.ROM", "CRT12.ROM"));
+        var miRomCustom = new ToolStripMenuItem("Učitaj ROM/CRT iz fajla...", null, (_, _) => LoadRomOrCrtDialog());
+        miRomRoot.DropDownItems.AddRange([
+            _miRom13,
+            _miRom103,
+            _miRom102,
+            new ToolStripSeparator(),
+            miRomCustom
+        ]);
+
+        // Sekcija 3: Reset
+        var miWarmReset = new ToolStripMenuItem("Warm Reset", null, (_, _) =>
         {
             _machine.WarmReset();
             _screenControl.Focus();
-        };
-
-        btnColdReset.Click += (_, _) =>
+        });
+        var miColdReset = new ToolStripMenuItem("Cold Reset", null, (_, _) =>
         {
             _machine.ColdReset();
             _screenControl.Focus();
-        };
+        });
 
-        topPanel.Controls.AddRange([btnLoadRom, btnWarmReset, btnColdReset, _statusLabel]);
+        _settingsMenu.Items.AddRange([
+            miZoomRoot,
+            miRomRoot,
+            new ToolStripSeparator(),
+            miWarmReset,
+            miColdReset
+        ]);
 
-        _screenControl = new OraoScreenControl
-        {
-            Location = new Point(24, 56),
-            Size = new Size(512, 512)
-        };
+        _settingsMenu.Closed += (_, _) => _screenControl.Focus();
+        _btnSettings.Click += (_, _) => _settingsMenu.Show(_btnSettings, new Point(0, _btnSettings.Height));
+
+        _topPanel.Controls.Add(_btnSettings);
+
+        _screenControl = new OraoScreenControl();
         _screenControl.SetFrameBuffer(_screenBitmap);
         _screenControl.MouseDown += (_, _) => _screenControl.Focus();
 
-        Controls.Add(topPanel);
         Controls.Add(_screenControl);
+        Controls.Add(_topPanel);
 
+        SetScreenScale(3); // Inicijalno najveći ekran (3x)
         LoadInitialEpromFiles();
 
         _tickTimer = new System.Windows.Forms.Timer { Interval = 20 }; // ~50 Hz osvežavanje
@@ -85,33 +123,97 @@ public partial class MainForm : Form
         Deactivate += (_, _) => _pressedKeys.Clear();
     }
 
+    private void SetScreenScale(int scale)
+    {
+        _screenScale = Math.Clamp(scale, 1, 3);
+        int screenSide = OraoVideoRenderer.Width * _screenScale;
+        int clientWidth = Math.Max(screenSide + 32, 300);
+
+        int topHeight = _topPanel.Height;
+        int screenX = (clientWidth - screenSide) / 2;
+        int screenY = topHeight + 4;
+
+        _screenControl.Location = new Point(screenX, screenY);
+        _screenControl.Size = new Size(screenSide, screenSide);
+        ClientSize = new Size(clientWidth, screenY + screenSide + 14);
+
+        _miZoom1x.Checked = _screenScale == 1;
+        _miZoom2x.Checked = _screenScale == 2;
+        _miZoom3x.Checked = _screenScale == 3;
+
+        _screenControl.Invalidate();
+        _screenControl.Focus();
+    }
+
     private void LoadInitialEpromFiles()
     {
-        string epromDir = Path.Combine(AppContext.BaseDirectory, "EPROM");
-        string crt13 = Path.Combine(epromDir, "CRT13.ROM");
-        string bas13 = Path.Combine(epromDir, "BAS13.ROM");
-        string defaultRom = Path.Combine(AppContext.BaseDirectory, "ORAO13.ROM");
-
-        if (File.Exists(crt13) && File.Exists(bas13))
+        if (TryFindRomFile("ORAO13.ROM", out string? orao13))
+        {
+            _machine.LoadRom(orao13);
+        }
+        else if (TryFindRomFile("BAS13.ROM", out string? bas13) && TryFindRomFile("CRT13.ROM", out string? crt13))
         {
             _machine.LoadRom(bas13, OraoMemoryMap.RomC000Start, resetAfterLoad: false);
             _machine.LoadRom(crt13, OraoMemoryMap.RomE000Start, resetAfterLoad: true);
-            UpdateStatusLabel();
-            return;
+        }
+        else if (TryFindRomFile("BAS12.ROM", out string? bas12) && TryFindRomFile("CRT12.ROM", out string? crt12))
+        {
+            _machine.LoadRom(bas12, OraoMemoryMap.RomC000Start, resetAfterLoad: false);
+            _machine.LoadRom(crt12, OraoMemoryMap.RomE000Start, resetAfterLoad: true);
         }
 
-        if (File.Exists(defaultRom))
+        UpdateRomMenuChecks();
+    }
+
+    private void LoadPresetRom16K(string fileName)
+    {
+        if (TryFindRomFile(fileName, out string? path))
         {
-            _machine.LoadRom(defaultRom);
-            UpdateStatusLabel();
-            return;
+            _machine.LoadRom(path);
+            UpdateRomMenuChecks();
+            _screenControl.Focus();
+        }
+        else
+        {
+            LoadRomOrCrtDialog();
+        }
+    }
+
+    private void LoadPresetRomPair(string basFile, string crtFile)
+    {
+        if (TryFindRomFile(basFile, out string? basPath) && TryFindRomFile(crtFile, out string? crtPath))
+        {
+            _machine.LoadRom(basPath, OraoMemoryMap.RomC000Start, resetAfterLoad: false);
+            _machine.LoadRom(crtPath, OraoMemoryMap.RomE000Start, resetAfterLoad: true);
+            UpdateRomMenuChecks();
+            _screenControl.Focus();
+        }
+        else
+        {
+            LoadRomOrCrtDialog();
+        }
+    }
+
+    private static bool TryFindRomFile(string fileName, out string foundPath)
+    {
+        string[] candidates =
+        [
+            Path.Combine(AppContext.BaseDirectory, fileName),
+            Path.Combine(AppContext.BaseDirectory, "EPROM", fileName),
+            Path.Combine(AppContext.BaseDirectory, "roms", fileName)
+        ];
+
+        foreach (string path in candidates)
+        {
+            if (File.Exists(path))
+            {
+                foundPath = path;
+                return true;
+            }
         }
 
-        if (File.Exists(crt13))
-        {
-            _machine.LoadRom(crt13, OraoMemoryMap.RomE000Start);
-            UpdateStatusLabel();
-        }
+        foundPath = string.Empty;
+        return false;
     }
 
     private void LoadRomOrCrtDialog()
@@ -128,7 +230,10 @@ public partial class MainForm : Form
         };
 
         if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            _screenControl.Focus();
             return;
+        }
 
         string[] files = dialog.FileNames;
         for (int i = 0; i < files.Length; i++)
@@ -137,30 +242,18 @@ public partial class MainForm : Form
             _machine.LoadRom(files[i], loadAddress: null, resetAfterLoad: isLast);
         }
 
-        UpdateStatusLabel();
+        UpdateRomMenuChecks();
+        _screenControl.Focus();
     }
 
-    private void UpdateStatusLabel()
+    private void UpdateRomMenuChecks()
     {
         var map = _machine.MemoryMap;
-        if (map.IsRomC000Loaded && map.IsRomE000Loaded)
-        {
-            _statusLabel.Text = map.RomC000Name == map.RomE000Name
-                ? $"ROM: {map.RomC000Name} ($C000-$FFFF)"
-                : $"ROM: {map.RomC000Name} + {map.RomE000Name}";
-        }
-        else if (map.IsRomC000Loaded)
-        {
-            _statusLabel.Text = $"ROM $C000: {map.RomC000Name} (nedostaje CRT $E000)";
-        }
-        else if (map.IsRomE000Loaded)
-        {
-            _statusLabel.Text = $"ROM $E000: {map.RomE000Name} (nedostaje BAS $C000)";
-        }
-        else
-        {
-            _statusLabel.Text = "EPROM nije učitan";
-        }
+        _miRom13.Checked = map.IsRomC000Loaded && map.RomC000Name.Equals("ORAO13.ROM", StringComparison.OrdinalIgnoreCase);
+        _miRom103.Checked = map.RomC000Name.Equals("BAS13.ROM", StringComparison.OrdinalIgnoreCase)
+            && map.RomE000Name.Equals("CRT13.ROM", StringComparison.OrdinalIgnoreCase);
+        _miRom102.Checked = map.RomC000Name.Equals("BAS12.ROM", StringComparison.OrdinalIgnoreCase)
+            && map.RomE000Name.Equals("CRT12.ROM", StringComparison.OrdinalIgnoreCase);
     }
 
     private void OnTimerTick(object? sender, EventArgs e)
