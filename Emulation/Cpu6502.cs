@@ -98,6 +98,14 @@ public sealed class Cpu6502
             A = value;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private ushort ReadZeroPageWord(byte zpAddr)
+    {
+        byte lo = _bus.ReadByte(zpAddr);
+        byte hi = _bus.ReadByte((byte)((zpAddr + 1) & 0xFF));
+        return (ushort)((hi << 8) | lo);
+    }
+
     private void PushByte(byte value)
     {
         _bus.WriteByte((ushort)(0x0100 + Sp), value);
@@ -155,19 +163,22 @@ public sealed class Cpu6502
             case AddrMode.IndirectX:
             {
                 byte zpAddr = (byte)((_bus.ReadByte(Pc) + X) & 0xFF);
-                return _bus.ReadWord(zpAddr);
+                return ReadZeroPageWord(zpAddr);
             }
 
             case AddrMode.IndirectY:
             {
                 byte zpAddr = _bus.ReadByte(Pc);
-                return (ushort)((_bus.ReadWord(zpAddr) + Y) & 0xFFFF);
+                return (ushort)((ReadZeroPageWord(zpAddr) + Y) & 0xFFFF);
             }
 
             case AddrMode.Indirect:
             {
                 ushort ptr = _bus.ReadWord(Pc);
-                return _bus.ReadWord(ptr);
+                byte lo = _bus.ReadByte(ptr);
+                ushort hiAddr = (ushort)((ptr & 0xFF00) | ((ptr + 1) & 0x00FF));
+                byte hi = _bus.ReadByte(hiAddr);
+                return (ushort)((hi << 8) | lo);
             }
 
             case AddrMode.Relative:
@@ -213,14 +224,64 @@ public sealed class Cpu6502
         }
     }
 
-    private void Addition(byte arg)
+    private void Adc(byte arg)
     {
         int carryIn = GetFlag(CarryFlag) ? 1 : 0;
-        int sum = arg + A + carryIn;
-        bool overflow = ((~(arg ^ A)) & (A ^ sum) & 0x80) != 0;
-        SetFlag(OverflowFlag, overflow);
-        SetFlag(CarryFlag, sum > 255);
-        A = SetNz(sum);
+
+        if (!GetFlag(DecimalFlag))
+        {
+            int sum = arg + A + carryIn;
+            bool overflow = ((~(arg ^ A)) & (A ^ sum) & 0x80) != 0;
+            SetFlag(OverflowFlag, overflow);
+            SetFlag(CarryFlag, sum > 255);
+            A = SetNz(sum);
+            return;
+        }
+
+        int lo = (A & 0x0F) + (arg & 0x0F) + carryIn;
+        if (lo > 9)
+            lo += 6;
+
+        int hi = (A >> 4) + (arg >> 4) + (lo > 0x0F ? 1 : 0);
+        int binSum = A + arg + carryIn;
+        SetFlag(ZeroFlag, (binSum & 0xFF) == 0);
+        SetFlag(NegativeFlag, (hi & 0x08) != 0);
+        SetFlag(OverflowFlag, ((~(A ^ arg)) & (A ^ (hi << 4)) & 0x80) != 0);
+
+        if (hi > 9)
+            hi += 6;
+
+        SetFlag(CarryFlag, hi > 0x0F);
+        A = (byte)(((hi & 0x0F) << 4) | (lo & 0x0F));
+    }
+
+    private void Sbc(byte arg)
+    {
+        if (!GetFlag(DecimalFlag))
+        {
+            Adc((byte)~arg);
+            return;
+        }
+
+        int borrow = GetFlag(CarryFlag) ? 0 : 1;
+        int lo = (A & 0x0F) - (arg & 0x0F) - borrow;
+        int hi = (A >> 4) - (arg >> 4);
+
+        if (lo < 0)
+        {
+            lo -= 6;
+            hi -= 1;
+        }
+
+        if (hi < 0)
+            hi -= 6;
+
+        int binDiff = A - arg - borrow;
+        SetFlag(CarryFlag, binDiff >= 0);
+        SetFlag(ZeroFlag, (binDiff & 0xFF) == 0);
+        SetFlag(NegativeFlag, (binDiff & 0x80) != 0);
+        SetFlag(OverflowFlag, (((A ^ arg) & (A ^ binDiff)) & 0x80) != 0);
+        A = (byte)(((hi & 0x0F) << 4) | (lo & 0x0F));
     }
 
     private void Compare(byte registerValue, ushort? addr)
@@ -245,11 +306,11 @@ public sealed class Cpu6502
         table[0xBA] = new(_ => X = SetNz(Sp), AddrMode.Implied, 2); // TSX
         table[0x9A] = new(_ => Sp = X, AddrMode.Implied, 2);        // TXS
 
-        table[0x08] = new(_ => PushByte((byte)(Flags | BreakFlag | UnusedFlag)), AddrMode.Implied, 3); // PHP
-        table[0x48] = new(_ => PushByte(A), AddrMode.Implied, 3);                                     // PHA
-        table[0x28] = new(_ => Flags = PopByte(), AddrMode.Implied, 4);                                // PLP
-        table[0x68] = new(_ => A = SetNz(PopByte()), AddrMode.Implied, 4);                            // PLA
-        table[0xEA] = nop;                                                                              // NOP
+        table[0x08] = new(_ => PushByte((byte)(Flags | BreakFlag | UnusedFlag)), AddrMode.Implied, 3);      // PHP
+        table[0x48] = new(_ => PushByte(A), AddrMode.Implied, 3);                                          // PHA
+        table[0x28] = new(_ => Flags = (byte)((PopByte() & ~BreakFlag) | UnusedFlag), AddrMode.Implied, 4); // PLP
+        table[0x68] = new(_ => A = SetNz(PopByte()), AddrMode.Implied, 4);                                 // PLA
+        table[0xEA] = nop;                                                                                 // NOP
 
         // Load / Store
         table[0xA9] = new(a => A = SetNz(ReadOperand(a)), AddrMode.Immediate, 2);
@@ -354,7 +415,7 @@ public sealed class Cpu6502
 
         table[0xC6] = new(a => WriteOperand(a, SetNz(ReadOperand(a) - 1)), AddrMode.ZeroPage, 5);
         table[0xD6] = new(a => WriteOperand(a, SetNz(ReadOperand(a) - 1)), AddrMode.ZeroPageX, 6);
-        table[0xCE] = new(a => WriteOperand(a, SetNz(ReadOperand(a) - 1)), AddrMode.Absolute, 3);
+        table[0xCE] = new(a => WriteOperand(a, SetNz(ReadOperand(a) - 1)), AddrMode.Absolute, 6);
         table[0xDE] = new(a => WriteOperand(a, SetNz(ReadOperand(a) - 1)), AddrMode.AbsoluteX, 7);
 
         // Shift i Rotate (ASL, LSR, ROL, ROR)
@@ -413,23 +474,23 @@ public sealed class Cpu6502
         table[0x7E] = new(ror, AddrMode.AbsoluteX, 7);
 
         // ADC / SBC
-        table[0x69] = new(a => Addition(ReadOperand(a)), AddrMode.Immediate, 2);
-        table[0x65] = new(a => Addition(ReadOperand(a)), AddrMode.ZeroPage, 3);
-        table[0x75] = new(a => Addition(ReadOperand(a)), AddrMode.ZeroPageX, 4);
-        table[0x6D] = new(a => Addition(ReadOperand(a)), AddrMode.Absolute, 4);
-        table[0x7D] = new(a => Addition(ReadOperand(a)), AddrMode.AbsoluteX, 5);
-        table[0x79] = new(a => Addition(ReadOperand(a)), AddrMode.AbsoluteY, 5);
-        table[0x61] = new(a => Addition(ReadOperand(a)), AddrMode.IndirectX, 6);
-        table[0x71] = new(a => Addition(ReadOperand(a)), AddrMode.IndirectY, 6);
+        table[0x69] = new(a => Adc(ReadOperand(a)), AddrMode.Immediate, 2);
+        table[0x65] = new(a => Adc(ReadOperand(a)), AddrMode.ZeroPage, 3);
+        table[0x75] = new(a => Adc(ReadOperand(a)), AddrMode.ZeroPageX, 4);
+        table[0x6D] = new(a => Adc(ReadOperand(a)), AddrMode.Absolute, 4);
+        table[0x7D] = new(a => Adc(ReadOperand(a)), AddrMode.AbsoluteX, 5);
+        table[0x79] = new(a => Adc(ReadOperand(a)), AddrMode.AbsoluteY, 5);
+        table[0x61] = new(a => Adc(ReadOperand(a)), AddrMode.IndirectX, 6);
+        table[0x71] = new(a => Adc(ReadOperand(a)), AddrMode.IndirectY, 6);
 
-        table[0xE9] = new(a => Addition((byte)~ReadOperand(a)), AddrMode.Immediate, 2);
-        table[0xE5] = new(a => Addition((byte)~ReadOperand(a)), AddrMode.ZeroPage, 3);
-        table[0xF5] = new(a => Addition((byte)~ReadOperand(a)), AddrMode.ZeroPageX, 4);
-        table[0xED] = new(a => Addition((byte)~ReadOperand(a)), AddrMode.Absolute, 4);
-        table[0xFD] = new(a => Addition((byte)~ReadOperand(a)), AddrMode.AbsoluteX, 5);
-        table[0xF9] = new(a => Addition((byte)~ReadOperand(a)), AddrMode.AbsoluteY, 5);
-        table[0xE1] = new(a => Addition((byte)~ReadOperand(a)), AddrMode.IndirectX, 6);
-        table[0xF1] = new(a => Addition((byte)~ReadOperand(a)), AddrMode.IndirectY, 6);
+        table[0xE9] = new(a => Sbc(ReadOperand(a)), AddrMode.Immediate, 2);
+        table[0xE5] = new(a => Sbc(ReadOperand(a)), AddrMode.ZeroPage, 3);
+        table[0xF5] = new(a => Sbc(ReadOperand(a)), AddrMode.ZeroPageX, 4);
+        table[0xED] = new(a => Sbc(ReadOperand(a)), AddrMode.Absolute, 4);
+        table[0xFD] = new(a => Sbc(ReadOperand(a)), AddrMode.AbsoluteX, 5);
+        table[0xF9] = new(a => Sbc(ReadOperand(a)), AddrMode.AbsoluteY, 5);
+        table[0xE1] = new(a => Sbc(ReadOperand(a)), AddrMode.IndirectX, 6);
+        table[0xF1] = new(a => Sbc(ReadOperand(a)), AddrMode.IndirectY, 6);
 
         // CMP / CPX / CPY
         table[0xC9] = new(a => Compare(A, a), AddrMode.Immediate, 2);

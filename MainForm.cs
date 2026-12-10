@@ -90,8 +90,8 @@ public partial class MainForm : Form
         _miSoundEnabled = new ToolStripMenuItem("Zvuk (Beeper)", null, (_, _) =>
         {
             _machine.Audio.Enabled = !_machine.Audio.Enabled;
-            _miSoundEnabled?.Checked = _machine.Audio.Enabled;
-            _screenControl?.Focus();
+            _miSoundEnabled.Checked = _machine.Audio.Enabled;
+            _screenControl.Focus();
         })
         {
             Checked = true
@@ -101,12 +101,12 @@ public partial class MainForm : Form
         var miWarmReset = new ToolStripMenuItem("Warm Reset", null, (_, _) =>
         {
             _machine.WarmReset();
-            _screenControl?.Focus();
+            _screenControl.Focus();
         });
         var miColdReset = new ToolStripMenuItem("Cold Reset", null, (_, _) =>
         {
             _machine.ColdReset();
-            _screenControl?.Focus();
+            _screenControl.Focus();
         });
 
         _settingsMenu.Items.AddRange([
@@ -119,7 +119,7 @@ public partial class MainForm : Form
             miColdReset
         ]);
 
-        _settingsMenu.Closed += (_, _) => _screenControl?.Focus();
+        _settingsMenu.Closed += (_, _) => _screenControl.Focus();
         _btnSettings.Click += (_, _) => _settingsMenu.Show(_btnSettings, new Point(0, _btnSettings.Height));
 
         _topPanel.Controls.Add(_btnSettings);
@@ -300,10 +300,17 @@ public partial class MainForm : Form
                 }
                 else
                 {
-                    bool touchesVectors = tap.Segments.Any(s =>
-                        s.StartAddress <= 0x0217 && s.StartAddress + s.Bytes.Length > 0x0214);
+                    bool touchesInputVector = tap.Segments.Any(s =>
+                        s.StartAddress <= 0x0215 && s.StartAddress + s.Bytes.Length > 0x0214);
+                    bool touchesOutputVector = tap.Segments.Any(s =>
+                        s.StartAddress <= 0x0217 && s.StartAddress + s.Bytes.Length > 0x0216);
 
-                    if (touchesVectors)
+                    ushort inputVec = (ushort)(_machine.Memory[0x0214] | (_machine.Memory[0x0215] << 8));
+                    if (touchesInputVector && inputVec is not (0xE500 or 0xFFFF or 0x0000))
+                    {
+                        _machine.Cpu.Pc = inputVec;
+                    }
+                    else if (touchesOutputVector)
                     {
                         _machine.EnqueueAutoType("\r");
                     }
