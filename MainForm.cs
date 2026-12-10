@@ -31,8 +31,14 @@ public partial class MainForm : Form
     private readonly ToolStripMenuItem _miRom102;
     private readonly ToolStripMenuItem _miSoundEnabled;
 
+    private readonly ToolStripMenuItem _miTapePlay;
+    private readonly ToolStripMenuItem _miTapeStop;
+    private readonly ToolStripMenuItem _miTapeRewind;
+    private readonly ToolStripMenuItem _miTapeTurbo;
+
     private int _screenScale = 3;
     private double _cpuSpeedFactor = 1.0;
+    private bool _tapeTurbo = true;
 
     public MainForm()
     {
@@ -97,8 +103,48 @@ public partial class MainForm : Form
             miRomCustom
         ]);
 
-        // Sekcija 4: Programi (TAP)
-        var miLoadTap = new ToolStripMenuItem("Učitaj TAP...", null, (_, _) => LoadTapDialog());
+        // Sekcija 4: Programi (TAP) i Kasetofon
+        var miLoadTap = new ToolStripMenuItem("Brzo učitaj TAP u RAM...", null, (_, _) => LoadTapDialog());
+
+        var miTapeRoot = new ToolStripMenuItem("Kasetofon (TAP)");
+        var miTapeInsert = new ToolStripMenuItem("Ubaci TAP u kasetofon...", null, (_, _) => InsertTapeDialog());
+        _miTapePlay = new ToolStripMenuItem("Play (Pokreni kasetu)", null, (_, _) =>
+        {
+            _machine.Tape.Play();
+            UpdateTapeMenuState();
+            _screenControl.Focus();
+        });
+        _miTapeStop = new ToolStripMenuItem("Stop (Zaustavi kasetu)", null, (_, _) =>
+        {
+            _machine.Tape.Stop();
+            UpdateTapeMenuState();
+            _screenControl.Focus();
+        });
+        _miTapeRewind = new ToolStripMenuItem("Premotaj na početak (Rewind)", null, (_, _) =>
+        {
+            _machine.Tape.Rewind();
+            UpdateTapeMenuState();
+            _screenControl.Focus();
+        });
+        _miTapeTurbo = new ToolStripMenuItem("Turbo učitavanje (brzo)", null, (_, _) =>
+        {
+            _tapeTurbo = !_tapeTurbo;
+            _miTapeTurbo.Checked = _tapeTurbo;
+            _screenControl.Focus();
+        })
+        {
+            Checked = true
+        };
+
+        miTapeRoot.DropDownItems.AddRange([
+            miTapeInsert,
+            new ToolStripSeparator(),
+            _miTapePlay,
+            _miTapeStop,
+            _miTapeRewind,
+            new ToolStripSeparator(),
+            _miTapeTurbo
+        ]);
 
         // Sekcija 5: Zvuk
         _miSoundEnabled = new ToolStripMenuItem("Zvuk (Beeper)", null, (_, _) =>
@@ -115,11 +161,13 @@ public partial class MainForm : Form
         var miWarmReset = new ToolStripMenuItem("Warm Reset", null, (_, _) =>
         {
             _machine.WarmReset();
+            UpdateTapeMenuState();
             _screenControl.Focus();
         });
         var miColdReset = new ToolStripMenuItem("Cold Reset", null, (_, _) =>
         {
             _machine.ColdReset();
+            UpdateTapeMenuState();
             _screenControl.Focus();
         });
 
@@ -128,6 +176,7 @@ public partial class MainForm : Form
             miSpeedRoot,
             miRomRoot,
             miLoadTap,
+            miTapeRoot,
             _miSoundEnabled,
             new ToolStripSeparator(),
             miWarmReset,
@@ -149,6 +198,7 @@ public partial class MainForm : Form
         SetScreenScale(3); // Inicijalno najveći ekran (3x)
         SetCpuSpeed(1.0);  // Inicijalno 1.0 MHz
         LoadInitialEpromFiles();
+        UpdateTapeMenuState();
 
         _tickTimer = new System.Windows.Forms.Timer { Interval = 20 }; // ~50 Hz osvežavanje
         _tickTimer.Tick += OnTimerTick;
@@ -215,6 +265,7 @@ public partial class MainForm : Form
         {
             _machine.LoadRom(path);
             UpdateRomMenuChecks();
+            UpdateTapeMenuState();
             _screenControl.Focus();
         }
         else
@@ -230,6 +281,7 @@ public partial class MainForm : Form
             _machine.LoadRom(basPath, OraoMemoryMap.RomC000Start, resetAfterLoad: false);
             _machine.LoadRom(crtPath, OraoMemoryMap.RomE000Start, resetAfterLoad: true);
             UpdateRomMenuChecks();
+            UpdateTapeMenuState();
             _screenControl.Focus();
         }
         else
@@ -287,6 +339,7 @@ public partial class MainForm : Form
         }
 
         UpdateRomMenuChecks();
+        UpdateTapeMenuState();
         _screenControl.Focus();
     }
 
@@ -330,9 +383,9 @@ public partial class MainForm : Form
                 else
                 {
                     bool touchesInputVector = tap.Segments.Any(s =>
-        s.StartAddress <= 0x0215 && s.StartAddress + s.Bytes.Length > 0x0214);
+                        s.StartAddress <= 0x0215 && s.StartAddress + s.Bytes.Length > 0x0214);
                     bool touchesOutputVector = tap.Segments.Any(s =>
-        s.StartAddress <= 0x0217 && s.StartAddress + s.Bytes.Length > 0x0216);
+                        s.StartAddress <= 0x0217 && s.StartAddress + s.Bytes.Length > 0x0216);
 
                     ushort inputVec = (ushort)(_machine.Memory[0x0214] | (_machine.Memory[0x0215] << 8));
                     ushort outputVec = (ushort)(_machine.Memory[0x0216] | (_machine.Memory[0x0217] << 8));
@@ -351,8 +404,9 @@ public partial class MainForm : Form
                     }
                     else
                     {
-                        string summary = string.Join(Environment.NewLine,
-                                                     tap.Segments.Select(s => $"- '{s.Name}' ({s.Bytes.Length} B) -> ${s.StartAddress:X4} ({s.StartAddress})"));
+                        string summary = string.Join(
+                            Environment.NewLine,
+                            tap.Segments.Select(s => $"- '{s.Name}' ({s.Bytes.Length} B) -> ${s.StartAddress:X4} ({s.StartAddress})"));
 
                         MessageBox.Show(
                             this,
@@ -374,6 +428,57 @@ public partial class MainForm : Form
         _screenControl.Focus();
     }
 
+    private void InsertTapeDialog()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Izaberi ORAO TAP kasetu",
+            InitialDirectory = AppContext.BaseDirectory,
+            Filter = "ORAO TAP fajlovi (*.tap)|*.tap|Svi fajlovi (*.*)|*.*"
+        };
+
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            _pressedKeys.Clear();
+            _screenControl.Focus();
+            return;
+        }
+
+        try
+        {
+            _machine.Tape.LoadTapFile(dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Greška pri ubacivanju kasete", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        _pressedKeys.Clear();
+        _frameClock.Restart();
+        UpdateTapeMenuState();
+        _screenControl.Focus();
+    }
+
+    private void UpdateTapeMenuState()
+    {
+        bool loaded = _machine.Tape.IsLoaded;
+        bool playing = _machine.Tape.IsPlaying;
+
+        _miTapePlay.Enabled = loaded && !playing;
+        _miTapeStop.Enabled = loaded && playing;
+        _miTapeRewind.Enabled = loaded;
+
+        if (!loaded)
+        {
+            Text = "ORAO Emulator — C# WinForms (.NET 10)";
+        }
+        else
+        {
+            string state = playing ? $"PLAY {_machine.Tape.ProgressPercent}%" : "STOP";
+            Text = $"ORAO Emulator — Kasetofon: {_machine.Tape.TapeName} [{state}]";
+        }
+    }
+
     private void UpdateRomMenuChecks()
     {
         var map = _machine.MemoryMap;
@@ -391,11 +496,15 @@ public partial class MainForm : Form
 
         _machine.UpdateKeyboardState(_pressedKeys.Contains);
 
-        int cycles = _machine.IsAutoTyping
+        bool turboTape = _machine.Tape.IsPlaying && _tapeTurbo;
+        int cycles = (_machine.IsAutoTyping || turboTape)
             ? 250_000
             : Math.Max(1_000, (int)Math.Round(elapsedSec * 1_000_000.0 * _cpuSpeedFactor));
 
         _machine.StepCycles(cycles);
+
+        if (_machine.Tape.IsLoaded)
+            UpdateTapeMenuState();
 
         OraoVideoRenderer.Render(
             _machine.Memory.AsSpan(OraoMachine.VideoRamStart, OraoMachine.VideoRamLength),

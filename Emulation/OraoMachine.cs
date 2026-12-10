@@ -1,4 +1,5 @@
 ﻿using System.Runtime.CompilerServices;
+using OraoEmulator.WinForms.IO;
 
 namespace OraoEmulator.WinForms.Emulation;
 
@@ -14,6 +15,7 @@ public sealed class OraoMachine : IDisposable
     public byte[] Memory => MemoryMap.RawArray;
     public Cpu6502 Cpu { get; }
     public OraoAudio Audio { get; } = new();
+    public OraoTapeDeck Tape { get; } = new();
 
     private readonly Queue<byte> _autoTypeBytes = new();
     private bool _autoTypeKickPending;
@@ -106,6 +108,7 @@ public sealed class OraoMachine : IDisposable
         Cpu.ResetRegisters(startPc);
         Audio.Reset();
         ClearAutoType();
+        Tape.Stop();
     }
 
     /// <summary>
@@ -194,7 +197,7 @@ public sealed class OraoMachine : IDisposable
             Cpu.Step();
         }
 
-        if (!IsAutoTyping)
+        if (!IsAutoTyping && !Tape.IsPlaying)
         {
             Audio.RenderFrame(startCycles, Cpu.Cycles);
         }
@@ -203,6 +206,11 @@ public sealed class OraoMachine : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public byte ReadByte(ushort addr)
     {
+        if (addr == 0x87FF)
+        {
+            return Tape.ReadPort(Cpu.Cycles);
+        }
+
         if (addr >= 0x8800 && addr <= 0x8FFF)
         {
             Audio.ToggleSpeaker(Cpu.Cycles);
