@@ -92,20 +92,25 @@ public partial class MainForm : Form
         string bas13 = Path.Combine(epromDir, "BAS13.ROM");
         string defaultRom = Path.Combine(AppContext.BaseDirectory, "ORAO13.ROM");
 
-        if (File.Exists(crt13))
+        if (File.Exists(crt13) && File.Exists(bas13))
         {
-            _machine.LoadCrt(crt13);
-        }
-
-        if (File.Exists(bas13))
-        {
-            LoadRomWithAutoAddress(bas13);
+            _machine.LoadRom(bas13, OraoMemoryMap.RomC000Start, resetAfterLoad: false);
+            _machine.LoadRom(crt13, OraoMemoryMap.RomE000Start, resetAfterLoad: true);
+            UpdateStatusLabel();
             return;
         }
 
         if (File.Exists(defaultRom))
         {
-            LoadRomWithAutoAddress(defaultRom);
+            _machine.LoadRom(defaultRom);
+            UpdateStatusLabel();
+            return;
+        }
+
+        if (File.Exists(crt13))
+        {
+            _machine.LoadRom(crt13, OraoMemoryMap.RomE000Start);
+            UpdateStatusLabel();
         }
     }
 
@@ -116,33 +121,46 @@ public partial class MainForm : Form
 
         using var dialog = new OpenFileDialog
         {
-            Title = "Izaberi ROM ili CRT fajl za računar Orao",
+            Title = "Izaberi jedan ili oba 8KB ROM/CRT fajla (BAS + CRT) ili 16KB ROM",
             InitialDirectory = initialDir,
+            Multiselect = true,
             Filter = "Orao ROM/CRT fajlovi (*.rom;*.bin)|*.rom;*.bin|Svi fajlovi (*.*)|*.*"
         };
 
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
 
-        string fileName = Path.GetFileName(dialog.FileName);
-        if (fileName.StartsWith("CRT", StringComparison.OrdinalIgnoreCase))
+        string[] files = dialog.FileNames;
+        for (int i = 0; i < files.Length; i++)
         {
-            _machine.LoadCrt(dialog.FileName);
-            _statusLabel.Text = $"CRT učitan: {fileName} ({_machine.CrtData.Length} B)";
+            bool isLast = i == files.Length - 1;
+            _machine.LoadRom(files[i], loadAddress: null, resetAfterLoad: isLast);
+        }
+
+        UpdateStatusLabel();
+    }
+
+    private void UpdateStatusLabel()
+    {
+        var map = _machine.MemoryMap;
+        if (map.IsRomC000Loaded && map.IsRomE000Loaded)
+        {
+            _statusLabel.Text = map.RomC000Name == map.RomE000Name
+                ? $"ROM: {map.RomC000Name} ($C000-$FFFF)"
+                : $"ROM: {map.RomC000Name} + {map.RomE000Name}";
+        }
+        else if (map.IsRomC000Loaded)
+        {
+            _statusLabel.Text = $"ROM $C000: {map.RomC000Name} (nedostaje CRT $E000)";
+        }
+        else if (map.IsRomE000Loaded)
+        {
+            _statusLabel.Text = $"ROM $E000: {map.RomE000Name} (nedostaje BAS $C000)";
         }
         else
         {
-            LoadRomWithAutoAddress(dialog.FileName);
+            _statusLabel.Text = "EPROM nije učitan";
         }
-    }
-
-    private void LoadRomWithAutoAddress(string filePath)
-    {
-        long len = new FileInfo(filePath).Length;
-        ushort loadAddr = len <= 0x2000 ? (ushort)0xE000 : (ushort)0xC000;
-
-        _machine.LoadRom(filePath, loadAddr);
-        _statusLabel.Text = $"ROM: {Path.GetFileName(filePath)} (${loadAddr:X4})";
     }
 
     private void OnTimerTick(object? sender, EventArgs e)

@@ -4,15 +4,13 @@ namespace OraoEmulator.WinForms.Emulation;
 
 public sealed class OraoMachine
 {
-    public const int RamSize = 65536;
-    public const ushort VideoRamStart = 0x6000;
-    public const int VideoRamLength = 0x2000; // 8192 bajta = 256x256 bitova
+    public const int RamSize = OraoMemoryMap.TotalAddressSpaceSize;
+    public const ushort VideoRamStart = OraoMemoryMap.VideoRamStart;
+    public const int VideoRamLength = OraoMemoryMap.VideoRamSize; // 8192 bajta = 256x256 bitova
 
-    public byte[] Memory { get; } = new byte[RamSize];
+    public OraoMemoryMap MemoryMap { get; } = new();
+    public byte[] Memory => MemoryMap.RawArray;
     public Cpu6502 Cpu { get; }
-
-    private byte[] _romBytes = Array.Empty<byte>();
-    private ushort _romLoadAddress = 0xC000;
 
     // Matrica tastature iz Python verzije: adresa -> niz tastera (bitovi 16, 32, 64, 128)
     private static readonly Dictionary<ushort, Keys[]> KeyboardMatrix = new()
@@ -45,22 +43,52 @@ public sealed class OraoMachine
         ColdReset();
     }
 
-    public void LoadRom(string filePath, ushort loadAddress = 0xC000)
+    public void LoadRom(string filePath, ushort? loadAddress = null, bool resetAfterLoad = true)
     {
-        _romBytes = File.ReadAllBytes(filePath);
-        _romLoadAddress = loadAddress;
-        ColdReset();
+        byte[] data = File.ReadAllBytes(filePath);
+        string fileName = Path.GetFileName(filePath);
+
+        if (data.Length == OraoMemoryMap.Rom16KSize)
+        {
+            MemoryMap.LoadRom16K(data, fileName);
+        }
+        else if (data.Length == OraoMemoryMap.RomBlockSize)
+        {
+            ushort target = loadAddress ?? Detect8KRomAddress(fileName, data);
+            MemoryMap.LoadRom8K(data, target, fileName);
+        }
+        else
+        {
+            ushort target = loadAddress ?? OraoMemoryMap.RomC000Start;
+            int maxLen = Math.Min(data.Length, RamSize - target);
+            Buffer.BlockCopy(data, 0, MemoryMap.RawArray, target, maxLen);
+        }
+
+        if (resetAfterLoad)
+        {
+            ColdReset();
+        }
+    }
+
+    private static ushort Detect8KRomAddress(string fileName, byte[] data)
+    {
+        if (fileName.StartsWith("CRT", StringComparison.OrdinalIgnoreCase))
+            return OraoMemoryMap.RomE000Start;
+
+        if (fileName.StartsWith("BAS", StringComparison.OrdinalIgnoreCase))
+            return OraoMemoryMap.RomC000Start;
+
+        // Proveri potencijalni reset vektor na kraju 8KB bloka ($1FFC-$1FFD -> $FFFC-$FFFD)
+        ushort resetVec = (ushort)(data[0x1FFC] | (data[0x1FFD] << 8));
+        if (resetVec >= OraoMemoryMap.RomE000Start && resetVec != 0xFFFF)
+            return OraoMemoryMap.RomE000Start;
+
+        return OraoMemoryMap.RomC000Start;
     }
 
     public void ColdReset()
     {
-        Array.Fill(Memory, (byte)0xFF);
-        if (_romBytes.Length > 0)
-        {
-            int maxLen = Math.Min(_romBytes.Length, RamSize - _romLoadAddress);
-            Buffer.BlockCopy(_romBytes, 0, Memory, _romLoadAddress, maxLen);
-        }
-
+        MemoryMap.ClearRam();
         WarmReset();
     }
 
@@ -79,7 +107,7 @@ public sealed class OraoMachine
         if (address + bytes.Length > RamSize)
             throw new ArgumentOutOfRangeException(nameof(address), "Podaci prelaze 64KB adresni prostor.");
 
-        bytes.CopyTo(Memory.AsSpan(address));
+        bytes.CopyTo(MemoryMap.RawArray.AsSpan(address));
         if (jumpToPc.HasValue)
         {
             Cpu.Pc = jumpToPc.Value;
@@ -99,7 +127,7 @@ public sealed class OraoMachine
                     mask += bitWeights[i];
             }
 
-            Memory[address] = (byte)(~mask & 0xFF);
+            MemoryMap.RawArray[address] = (byte)(~mask & 0xFF);
         }
     }
 
@@ -113,23 +141,23 @@ public sealed class OraoMachine
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public byte ReadByte(ushort addr) => Memory[addr];
+    public byte ReadByte(ushort addr) => MemoryMap.Read(addr);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteByte(ushort addr, byte value) => Memory[addr] = value;
+    public void WriteByte(ushort addr, byte value) => MemoryMap.Write(addr, value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ushort ReadWord(ushort addr)
     {
         byte lo = ReadByte(addr);
-        byte hi = ReadByte((ushort)(addr + 1));
+        byte hi = ReadByte((ushort)((addr + 1) & 0xFFFF));
         return (ushort)((hi << 8) | lo);
     }
 
-    public byte[] CrtData { get; private set; } = Array.Empty<byte>();
+    public byte[] CrtData => MemoryMap.AsSpan(OraoMemoryMap.RomE000Start, OraoMemoryMap.RomBlockSize).ToArray();
 
-    public void LoadCrt(string filePath)
+    public void LoadCrt(string filePath, bool resetAfterLoad = true)
     {
-        CrtData = File.ReadAllBytes(filePath);
+        LoadRom(filePath, OraoMemoryMap.RomE000Start, resetAfterLoad);
     }
 }

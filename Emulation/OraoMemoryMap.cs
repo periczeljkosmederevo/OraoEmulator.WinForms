@@ -7,8 +7,11 @@ public sealed class OraoMemoryMap
     public const int RamSize = 0x6000; // 24 KB
     public const ushort VideoRamStart = 0x6000;
     public const int VideoRamSize = 0x2000; // 8 KB
+    public const ushort IoStart = 0x8000;
+    public const int IoSize = 0x4000; // 16 KB ($8000-$BFFF)
     public const ushort RomC000Start = 0xC000;
     public const int RomBlockSize = 0x2000; // 8 KB
+    public const int Rom16KSize = 0x4000;   // 16 KB
     public const ushort RomE000Start = 0xE000;
 
     private readonly byte[] _memory = new byte[TotalAddressSpaceSize];
@@ -42,6 +45,7 @@ public sealed class OraoMemoryMap
     {
         Array.Fill(_memory, (byte)0x00, RamStart, RamSize);
         Array.Fill(_memory, (byte)0x00, VideoRamStart, VideoRamSize);
+        Array.Fill(_memory, (byte)0xFF, IoStart, IoSize);
     }
 
     public void LoadRom8K(string filePath, ushort targetStartAddress)
@@ -78,6 +82,25 @@ public sealed class OraoMemoryMap
             _romE000Loaded = true;
             RomE000Name = sourceName;
         }
+    }
+
+    public void LoadRom16K(string filePath)
+    {
+        byte[] data = File.ReadAllBytes(filePath);
+        LoadRom16K(data, Path.GetFileName(filePath));
+    }
+
+    public void LoadRom16K(ReadOnlySpan<byte> data, string sourceName = "ROM16K")
+    {
+        if (data.Length != Rom16KSize)
+        {
+            throw new ArgumentException(
+                $"Očekivan je ROM od tačno {Rom16KSize} bajtova (16 KB), a dobijeno je {data.Length} bajtova.",
+                nameof(data));
+        }
+
+        LoadRom8K(data[..RomBlockSize], RomC000Start, sourceName);
+        LoadRom8K(data.Slice(RomBlockSize, RomBlockSize), RomE000Start, sourceName);
     }
 
     public byte Read(ushort address) => _memory[address];
