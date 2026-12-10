@@ -8,16 +8,26 @@ public enum OraoTapType
     ObjectCode
 }
 
+public sealed record OraoTapSegment(
+    string Name,
+    ushort StartAddress,
+    byte[] Bytes);
+
 public sealed record OraoTapProgram(
     OraoTapType Type,
     string Name,
     string BasicText,
     ushort StartAddress,
-    byte[] ObjectBytes);
+    byte[] ObjectBytes,
+    IReadOnlyList<OraoTapSegment> Segments,
+    ushort? AutoStartAddress);
 
 public static class OraoTapLoader
 {
     private static readonly byte[] BasicBlockMarker = [0x7F, 0x1B, 0x1B, 0x1B, 0x1B, (byte)'B'];
+    private static readonly byte[] ObjectBlockMarker = [0x7F, 0x1B, 0x1B, 0x1B, 0x1B, (byte)'O'];
+
+    private const byte BasicLnkToken = 0xC9;
 
     public static OraoTapProgram LoadFromFile(string filePath)
     {
@@ -40,18 +50,117 @@ public static class OraoTapLoader
         if (typeByte == (byte)'B')
         {
             string basicText = ExtractBasicText(data);
-            return new OraoTapProgram(OraoTapType.Basic, name, basicText, 0, Array.Empty<byte>());
+            return new OraoTapProgram(
+                OraoTapType.Basic,
+                name,
+                basicText,
+                0,
+                Array.Empty<byte>(),
+                Array.Empty<OraoTapSegment>(),
+                null);
         }
 
         if (typeByte == (byte)'O')
         {
-            ushort startAddr = (ushort)(data[14] | (data[15] << 8));
-            ushort byteCount = (ushort)(data[16] | (data[17] << 8));
-            byte[] objBytes = ExtractObjectBytes(data, byteCount);
-            return new OraoTapProgram(OraoTapType.ObjectCode, name, string.Empty, startAddr, objBytes);
+            List<OraoTapSegment> segments = ExtractAllObjectSegments(data, fallbackName);
+            if (segments.Count == 0)
+            {
+                ushort startAddr = (ushort)(data[14] | (data[15] << 8));
+                ushort byteCount = (ushort)(data[16] | (data[17] << 8));
+                byte[] objBytes = ExtractObjectBytes(data, 0, byteCount);
+                segments.Add(new OraoTapSegment(name, startAddr, objBytes));
+            }
+
+            OraoTapSegment primary = segments[^1];
+            ushort? autoStart = TryDetectAutoStartAddress(segments);
+
+            return new OraoTapProgram(
+                OraoTapType.ObjectCode,
+                name,
+                string.Empty,
+                primary.StartAddress,
+                primary.Bytes,
+                segments,
+                autoStart);
         }
 
         throw new InvalidDataException($"Nepoznat tip TAP programa: 0x{typeByte:X2}.");
+    }
+
+    private static List<OraoTapSegment> ExtractAllObjectSegments(ReadOnlySpan<byte> data, string fallbackName)
+    {
+        var segments = new List<OraoTapSegment>();
+        int searchPos = 0;
+
+        while (searchPos < data.Length)
+        {
+            int idx = data[searchPos..].IndexOf(ObjectBlockMarker);
+            if (idx < 0)
+                break;
+
+            int headerOffset = searchPos + idx;
+            // Struktura bloka: [0..5]=7F 1B 1B 1B 1B 'O', [6..15]=Ime (10 B), [16]=00, [17..18]=StartAddr, [19..20]=ByteCount
+            if (headerOffset + 21 > data.Length)
+                break;
+
+            string segName = Encoding.ASCII.GetString(data.Slice(headerOffset + 6, 10)).Trim();
+            if (string.IsNullOrEmpty(segName))
+                segName = fallbackName;
+
+            ushort startAddr = (ushort)(data[headerOffset + 17] | (data[headerOffset + 18] << 8));
+            ushort byteCount = (ushort)(data[headerOffset + 19] | (data[headerOffset + 20] << 8));
+
+            int dataSearchStart = headerOffset + 21;
+            byte[] objBytes = ExtractObjectBytes(data, dataSearchStart, byteCount, out int nextOffset);
+            segments.Add(new OraoTapSegment(segName, startAddr, objBytes));
+
+            searchPos = nextOffset > dataSearchStart ? nextOffset : dataSearchStart;
+        }
+
+        return segments;
+    }
+
+    private static ushort? TryDetectAutoStartAddress(IReadOnlyList<OraoTapSegment> segments)
+    {
+        foreach (OraoTapSegment seg in segments)
+        {
+            // Zero-Page autostart blok (npr. $0000 sa :LMEM "...":LNK 5768)
+            if (seg.StartAddress == 0x0000 || seg.Bytes.Length <= 256)
+            {
+                ushort? lnk = FindLnkTokenAddress(seg.Bytes);
+                if (lnk.HasValue && lnk.Value > 0)
+                    return lnk.Value;
+            }
+        }
+
+        return null;
+    }
+
+    private static ushort? FindLnkTokenAddress(ReadOnlySpan<byte> bytes)
+    {
+        for (int i = 0; i < bytes.Length - 1; i++)
+        {
+            if (bytes[i] != BasicLnkToken)
+                continue;
+
+            int j = i + 1;
+            while (j < bytes.Length && bytes[j] == (byte)' ')
+                j++;
+
+            int value = 0;
+            int digits = 0;
+            while (j < bytes.Length && bytes[j] >= (byte)'0' && bytes[j] <= (byte)'9')
+            {
+                value = value * 10 + (bytes[j] - (byte)'0');
+                digits++;
+                j++;
+            }
+
+            if (digits > 0 && value <= 0xFFFF)
+                return (ushort)value;
+        }
+
+        return null;
     }
 
     private static string ExtractBasicText(ReadOnlySpan<byte> data)
@@ -109,21 +218,35 @@ public static class OraoTapLoader
         return raw.Replace("\r\n", "\r").Replace("\n", "\r").TrimEnd('\r', ' ');
     }
 
-    private static byte[] ExtractObjectBytes(ReadOnlySpan<byte> data, ushort byteCount)
+    private static byte[] ExtractObjectBytes(ReadOnlySpan<byte> data, int searchStart, ushort byteCount)
+    {
+        return ExtractObjectBytes(data, searchStart, byteCount, out _);
+    }
+
+    private static byte[] ExtractObjectBytes(ReadOnlySpan<byte> data, int searchStart, ushort byteCount, out int nextOffset)
     {
         byte expectedBl = (byte)((byteCount & 0xFF) < 255 ? (byteCount & 0xFF) + 1 : 0);
         byte expectedBh = (byte)(((byteCount >> 8) & 0xFF) < 255 ? ((byteCount >> 8) & 0xFF) + 1 : 0);
         byte[] kodMarker = [0x7F, expectedBl, expectedBh];
 
-        int idx = data.LastIndexOf(kodMarker);
-        if (idx >= 0 && idx + 3 + byteCount <= data.Length)
+        if (searchStart < data.Length)
         {
-            return data.Slice(idx + 3, byteCount).ToArray();
+            int relIdx = data[searchStart..].IndexOf(kodMarker);
+            if (relIdx >= 0)
+            {
+                int payloadStart = searchStart + relIdx + 3;
+                if (payloadStart + byteCount <= data.Length)
+                {
+                    nextOffset = payloadStart + byteCount;
+                    return data.Slice(payloadStart, byteCount).ToArray();
+                }
+            }
         }
 
         // Fallback: poslednjih byteCount bajtova
         if (data.Length >= byteCount)
         {
+            nextOffset = data.Length;
             return data[^byteCount..].ToArray();
         }
 

@@ -90,8 +90,8 @@ public partial class MainForm : Form
         _miSoundEnabled = new ToolStripMenuItem("Zvuk (Beeper)", null, (_, _) =>
         {
             _machine.Audio.Enabled = !_machine.Audio.Enabled;
-            _miSoundEnabled.Checked = _machine.Audio.Enabled;
-            _screenControl.Focus();
+            _miSoundEnabled?.Checked = _machine.Audio.Enabled;
+            _screenControl?.Focus();
         })
         {
             Checked = true
@@ -101,12 +101,12 @@ public partial class MainForm : Form
         var miWarmReset = new ToolStripMenuItem("Warm Reset", null, (_, _) =>
         {
             _machine.WarmReset();
-            _screenControl.Focus();
+            _screenControl?.Focus();
         });
         var miColdReset = new ToolStripMenuItem("Cold Reset", null, (_, _) =>
         {
             _machine.ColdReset();
-            _screenControl.Focus();
+            _screenControl?.Focus();
         });
 
         _settingsMenu.Items.AddRange([
@@ -119,7 +119,7 @@ public partial class MainForm : Form
             miColdReset
         ]);
 
-        _settingsMenu.Closed += (_, _) => _screenControl.Focus();
+        _settingsMenu.Closed += (_, _) => _screenControl?.Focus();
         _btnSettings.Click += (_, _) => _settingsMenu.Show(_btnSettings, new Point(0, _btnSettings.Height));
 
         _topPanel.Controls.Add(_btnSettings);
@@ -289,13 +289,38 @@ public partial class MainForm : Form
             }
             else
             {
-                _machine.LoadCodeToMemory(tap.StartAddress, tap.ObjectBytes);
-                MessageBox.Show(
-                    this,
-                    $"Objektni kod '{tap.Name}' ({tap.ObjectBytes.Length} B) je učitan na adresu ${tap.StartAddress:X4} ({tap.StartAddress}).",
-                    "TAP učitan",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
+                foreach (OraoTapSegment seg in tap.Segments)
+                {
+                    _machine.LoadCodeToMemory(seg.StartAddress, seg.Bytes);
+                }
+
+                if (tap.AutoStartAddress.HasValue)
+                {
+                    _machine.Cpu.Pc = tap.AutoStartAddress.Value;
+                }
+                else
+                {
+                    bool touchesVectors = tap.Segments.Any(s =>
+                        s.StartAddress <= 0x0217 && s.StartAddress + s.Bytes.Length > 0x0214);
+
+                    if (touchesVectors)
+                    {
+                        _machine.EnqueueAutoType("\r");
+                    }
+                    else
+                    {
+                        string summary = string.Join(
+                            Environment.NewLine,
+                            tap.Segments.Select(s => $"- '{s.Name}' ({s.Bytes.Length} B) -> ${s.StartAddress:X4} ({s.StartAddress})"));
+
+                        MessageBox.Show(
+                            this,
+                            $"Objektni kod je učitan u RAM:{Environment.NewLine}{summary}",
+                            "TAP učitan",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Information);
+                    }
+                }
             }
         }
         catch (Exception ex)
@@ -311,9 +336,9 @@ public partial class MainForm : Form
         var map = _machine.MemoryMap;
         _miRom13.Checked = map.IsRomC000Loaded && map.RomC000Name.Equals("ORAO13.ROM", StringComparison.OrdinalIgnoreCase);
         _miRom103.Checked = map.RomC000Name.Equals("BAS13.ROM", StringComparison.OrdinalIgnoreCase)
-            && map.RomE000Name.Equals("CRT13.ROM", StringComparison.OrdinalIgnoreCase);
+                            && map.RomE000Name.Equals("CRT13.ROM", StringComparison.OrdinalIgnoreCase);
         _miRom102.Checked = map.RomC000Name.Equals("BAS12.ROM", StringComparison.OrdinalIgnoreCase)
-            && map.RomE000Name.Equals("CRT12.ROM", StringComparison.OrdinalIgnoreCase);
+                            && map.RomE000Name.Equals("CRT12.ROM", StringComparison.OrdinalIgnoreCase);
     }
 
     private void OnTimerTick(object? sender, EventArgs e)
