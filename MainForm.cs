@@ -22,6 +22,7 @@ public partial class MainForm : Form
     private readonly ToolStripMenuItem _miRom13;
     private readonly ToolStripMenuItem _miRom103;
     private readonly ToolStripMenuItem _miRom102;
+    private readonly ToolStripMenuItem _miSoundEnabled;
 
     private int _screenScale = 3;
 
@@ -81,27 +82,39 @@ public partial class MainForm : Form
             miRomCustom
         ]);
 
-        // Sekcija 3: Reset
+        // Sekcija 3: Zvuk
+        _miSoundEnabled = new ToolStripMenuItem("Zvuk (Beeper)", null, (_, _) =>
+        {
+            _machine.Audio.Enabled = !_machine.Audio.Enabled;
+            _miSoundEnabled.Checked = _machine.Audio.Enabled;
+            _screenControl.Focus();
+        })
+        {
+            Checked = true
+        };
+
+        // Sekcija 4: Reset
         var miWarmReset = new ToolStripMenuItem("Warm Reset", null, (_, _) =>
         {
             _machine.WarmReset();
-            _screenControl?.Focus();
+            _screenControl.Focus();
         });
         var miColdReset = new ToolStripMenuItem("Cold Reset", null, (_, _) =>
         {
             _machine.ColdReset();
-            _screenControl?.Focus();
+            _screenControl.Focus();
         });
 
         _settingsMenu.Items.AddRange([
             miZoomRoot,
             miRomRoot,
+            _miSoundEnabled,
             new ToolStripSeparator(),
             miWarmReset,
             miColdReset
         ]);
 
-        _settingsMenu.Closed += (_, _) => _screenControl?.Focus();
+        _settingsMenu.Closed += (_, _) => _screenControl.Focus();
         _btnSettings.Click += (_, _) => _settingsMenu.Show(_btnSettings, new Point(0, _btnSettings.Height));
 
         _topPanel.Controls.Add(_btnSettings);
@@ -312,6 +325,7 @@ public partial class MainForm : Form
     {
         _tickTimer.Stop();
         _tickTimer.Dispose();
+        _machine.Dispose();
         _screenBitmap.Dispose();
         base.OnFormClosed(e);
     }

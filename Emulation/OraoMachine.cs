@@ -2,7 +2,7 @@
 
 namespace OraoEmulator.WinForms.Emulation;
 
-public sealed class OraoMachine
+public sealed class OraoMachine : IDisposable
 {
     public const int RamSize = OraoMemoryMap.TotalAddressSpaceSize;
     public const ushort VideoRamStart = OraoMemoryMap.VideoRamStart;
@@ -11,6 +11,7 @@ public sealed class OraoMachine
     public OraoMemoryMap MemoryMap { get; } = new();
     public byte[] Memory => MemoryMap.RawArray;
     public Cpu6502 Cpu { get; }
+    public OraoAudio Audio { get; } = new();
 
     // Matrica tastature iz Python verzije: adresa -> niz tastera (bitovi 16, 32, 64, 128)
     private static readonly Dictionary<ushort, Keys[]> KeyboardMatrix = new()
@@ -78,7 +79,6 @@ public sealed class OraoMachine
         if (fileName.StartsWith("BAS", StringComparison.OrdinalIgnoreCase))
             return OraoMemoryMap.RomC000Start;
 
-        // Proveri potencijalni reset vektor na kraju 8KB bloka ($1FFC-$1FFD -> $FFFC-$FFFD)
         ushort resetVec = (ushort)(data[0x1FFC] | (data[0x1FFD] << 8));
         if (resetVec >= OraoMemoryMap.RomE000Start && resetVec != 0xFFFF)
             return OraoMemoryMap.RomE000Start;
@@ -97,6 +97,7 @@ public sealed class OraoMachine
         ushort resetVec = ReadWord(0xFFFC);
         ushort startPc = resetVec != 0xFFFF ? resetVec : (ushort)0xFF89;
         Cpu.ResetRegisters(startPc);
+        Audio.Reset();
     }
 
     /// <summary>
@@ -133,18 +134,37 @@ public sealed class OraoMachine
 
     public void StepCycles(int targetCycles)
     {
-        long endCycles = Cpu.Cycles + targetCycles;
+        long startCycles = Cpu.Cycles;
+        long endCycles = startCycles + targetCycles;
         while (Cpu.Cycles < endCycles)
         {
             Cpu.Step();
         }
+
+        Audio.RenderFrame(startCycles, Cpu.Cycles);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public byte ReadByte(ushort addr) => MemoryMap.Read(addr);
+    public byte ReadByte(ushort addr)
+    {
+        if (addr >= 0x8800 && addr <= 0x8FFF)
+        {
+            Audio.ToggleSpeaker(Cpu.Cycles);
+        }
+
+        return MemoryMap.Read(addr);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteByte(ushort addr, byte value) => MemoryMap.Write(addr, value);
+    public void WriteByte(ushort addr, byte value)
+    {
+        if (addr >= 0x8800 && addr <= 0x8FFF)
+        {
+            Audio.ToggleSpeaker(Cpu.Cycles);
+        }
+
+        MemoryMap.Write(addr, value);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ushort ReadWord(ushort addr)
@@ -159,5 +179,10 @@ public sealed class OraoMachine
     public void LoadCrt(string filePath, bool resetAfterLoad = true)
     {
         LoadRom(filePath, OraoMemoryMap.RomE000Start, resetAfterLoad);
+    }
+
+    public void Dispose()
+    {
+        Audio.Dispose();
     }
 }
