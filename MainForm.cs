@@ -90,8 +90,8 @@ public partial class MainForm : Form
         _miSoundEnabled = new ToolStripMenuItem("Zvuk (Beeper)", null, (_, _) =>
         {
             _machine.Audio.Enabled = !_machine.Audio.Enabled;
-            _miSoundEnabled.Checked = _machine.Audio.Enabled;
-            _screenControl.Focus();
+            _miSoundEnabled?.Checked = _machine.Audio.Enabled;
+            _screenControl?.Focus();
         })
         {
             Checked = true
@@ -101,12 +101,12 @@ public partial class MainForm : Form
         var miWarmReset = new ToolStripMenuItem("Warm Reset", null, (_, _) =>
         {
             _machine.WarmReset();
-            _screenControl.Focus();
+            _screenControl?.Focus();
         });
         var miColdReset = new ToolStripMenuItem("Cold Reset", null, (_, _) =>
         {
             _machine.ColdReset();
-            _screenControl.Focus();
+            _screenControl?.Focus();
         });
 
         _settingsMenu.Items.AddRange([
