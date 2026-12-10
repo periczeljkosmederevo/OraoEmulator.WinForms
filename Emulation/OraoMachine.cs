@@ -20,7 +20,14 @@ public sealed class OraoMachine : IDisposable
     private readonly Queue<byte> _autoTypeBytes = new();
     private bool _autoTypeKickPending;
 
+    private Func<Keys, bool> _isKeyDown = _ => false;
+    private bool _inGetKey;
+    private byte _getKeyEntrySp;
+    private bool _suppressKeysUntilReleaseOrRepeat;
+    private long _nextKeyRepeatAllowedMs;
+
     public bool IsAutoTyping => _autoTypeBytes.Count > 0 || _autoTypeKickPending;
+    public bool ThrottleKeyRepeat { get; set; }
 
     // Matrica tastature iz Python verzije: adresa -> niz tastera (bitovi 16, 32, 64, 128)
     private static readonly Dictionary<ushort, Keys[]> KeyboardMatrix = new()
@@ -108,6 +115,8 @@ public sealed class OraoMachine : IDisposable
         Cpu.ResetRegisters(startPc);
         Audio.Reset();
         ClearAutoType();
+        _inGetKey = false;
+        _suppressKeysUntilReleaseOrRepeat = false;
         Tape.Stop();
     }
 
@@ -150,8 +159,29 @@ public sealed class OraoMachine : IDisposable
         _autoTypeKickPending = false;
     }
 
+    public void NotifyKeyActivity(bool resetRepeatCooldown)
+    {
+        if (resetRepeatCooldown)
+        {
+            _suppressKeysUntilReleaseOrRepeat = false;
+            _nextKeyRepeatAllowedMs = 0;
+        }
+    }
+
     public void UpdateKeyboardState(Func<Keys, bool> isKeyDown)
     {
+        _isKeyDown = isKeyDown;
+        ApplyKeyboardMatrix();
+    }
+
+    private void ApplyKeyboardMatrix()
+    {
+        if (_suppressKeysUntilReleaseOrRepeat && Environment.TickCount64 >= _nextKeyRepeatAllowedMs)
+        {
+            _suppressKeysUntilReleaseOrRepeat = false;
+            _nextKeyRepeatAllowedMs = Environment.TickCount64 + 50;
+        }
+
         byte[] bitWeights = [16, 32, 64, 128];
 
         foreach (var (address, keys) in KeyboardMatrix)
@@ -159,8 +189,12 @@ public sealed class OraoMachine : IDisposable
             int mask = 0;
             for (int i = 0; i < keys.Length && i < bitWeights.Length; i++)
             {
-                bool kickReturn = _autoTypeKickPending && keys[i] == Keys.Return;
-                if (kickReturn || isKeyDown(keys[i]))
+                Keys k = keys[i];
+                bool kickReturn = _autoTypeKickPending && k == Keys.Return;
+                bool isModifier = k is Keys.LShiftKey or Keys.LControlKey;
+                bool pressed = kickReturn || (_isKeyDown(k) && (isModifier || !_suppressKeysUntilReleaseOrRepeat));
+
+                if (pressed)
                     mask += bitWeights[i];
             }
 
@@ -168,7 +202,7 @@ public sealed class OraoMachine : IDisposable
         }
     }
 
-    public void StepCycles(int targetCycles)
+    public void StepCycles(int targetCycles, double audioSpeedScale = 1.0)
     {
         long startCycles = Cpu.Cycles;
         long endCycles = startCycles + targetCycles;
@@ -194,14 +228,35 @@ public sealed class OraoMachine : IDisposable
                 continue;
             }
 
+            if (ThrottleKeyRepeat && _autoTypeBytes.Count == 0)
+            {
+                if (!_inGetKey && Cpu.Pc == RomGetKeyAddress)
+                {
+                    _inGetKey = true;
+                    _getKeyEntrySp = Cpu.Sp;
+                }
+            }
+
             Cpu.Step();
+
+            if (_inGetKey && Cpu.Sp == (byte)((_getKeyEntrySp + 2) & 0xFF))
+            {
+                _inGetKey = false;
+                if (ThrottleKeyRepeat)
+                {
+                    bool wasRepeating = _nextKeyRepeatAllowedMs > Environment.TickCount64 - 120;
+                    _suppressKeysUntilReleaseOrRepeat = true;
+                    _nextKeyRepeatAllowedMs = Environment.TickCount64 + (wasRepeating ? 50 : 400);
+                    ApplyKeyboardMatrix();
+                }
+            }
         }
 
         Tape.CheckAutoStop(Cpu.Cycles);
 
         if (!IsAutoTyping && !Tape.IsActivelyReading(Cpu.Cycles))
         {
-            Audio.RenderFrame(startCycles, Cpu.Cycles);
+            Audio.RenderFrame(startCycles, Cpu.Cycles, audioSpeedScale);
         }
     }
 

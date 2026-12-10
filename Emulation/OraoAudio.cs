@@ -55,7 +55,7 @@ public sealed class OraoAudio : IDisposable
         }
     }
 
-    public void RenderFrame(long frameStartCycle, long frameEndCycle)
+    public void RenderFrame(long frameStartCycle, long frameEndCycle, double speedScale = 1.0)
     {
         if (!_initialized || !Enabled || frameEndCycle <= frameStartCycle)
         {
@@ -64,8 +64,10 @@ public sealed class OraoAudio : IDisposable
             return;
         }
 
+        double effectiveScale = speedScale > 1.0 ? speedScale : 1.0;
+        double cyclesPerSample = CyclesPerSample * effectiveScale;
         double totalCycles = frameEndCycle - frameStartCycle;
-        int sampleCount = Math.Clamp((int)Math.Round(totalCycles / CyclesPerSample), 1, MaxSamplesPerFrame);
+        int sampleCount = Math.Clamp((int)Math.Round(totalCycles / cyclesPerSample), 1, MaxSamplesPerFrame);
 
         WaveSlot slot = _slots[_nextSlot];
         if (!slot.IsAvailable())
@@ -81,8 +83,8 @@ public sealed class OraoAudio : IDisposable
 
         for (int i = 0; i < sampleCount; i++)
         {
-            double winStart = frameStartCycle + i * CyclesPerSample;
-            double winEnd = winStart + CyclesPerSample;
+            double winStart = frameStartCycle + i * cyclesPerSample;
+            double winEnd = winStart + cyclesPerSample;
 
             // Integracija 1-bitnog pravougaonog signala unutar prozora jednog sempla
             double cursor = winStart;
@@ -107,7 +109,7 @@ public sealed class OraoAudio : IDisposable
                 highCycles += winEnd - cursor;
             }
 
-            double duty = (highCycles / CyclesPerSample) * 2.0 - 1.0; // [-1.0, +1.0]
+            double duty = (highCycles / cyclesPerSample) * 2.0 - 1.0; // [-1.0, +1.0]
             double x = duty * Amplitude;
 
             // Jednostavan DC-blocker (high-pass) filter da membrana ne krcka kad zvuk stane

@@ -22,9 +22,17 @@ public partial class MainForm : Form
     private readonly ToolStripMenuItem _miZoom2x;
     private readonly ToolStripMenuItem _miZoom3x;
 
+    private readonly ToolStripMenuItem _miColorWhite;
+    private readonly ToolStripMenuItem _miColorGreen;
+    private readonly ToolStripMenuItem _miColorAmber;
+    private readonly ToolStripMenuItem _miColorCyan;
+    private readonly ToolStripMenuItem _miColorCustom;
+
     private readonly ToolStripMenuItem _miSpeed100;
-    private readonly ToolStripMenuItem _miSpeed50;
-    private readonly ToolStripMenuItem _miSpeed33;
+    private readonly ToolStripMenuItem _miSpeed200;
+    private readonly ToolStripMenuItem _miSpeed500;
+    private readonly ToolStripMenuItem _miSpeed1000;
+    private readonly ToolStripMenuItem _miSpeedMax;
 
     private readonly ToolStripMenuItem _miRom13;
     private readonly ToolStripMenuItem _miRom103;
@@ -37,6 +45,7 @@ public partial class MainForm : Form
     private readonly ToolStripMenuItem _miTapeTurbo;
 
     private int _screenScale = 3;
+    private Color _screenColor = Color.White;
     private double _cpuSpeedFactor = 1.0;
     private bool _tapeTurbo = true;
 
@@ -85,12 +94,30 @@ public partial class MainForm : Form
         _miZoom3x = new ToolStripMenuItem("3x (768×768)", null, (_, _) => SetScreenScale(3));
         miZoomRoot.DropDownItems.AddRange([_miZoom1x, _miZoom2x, _miZoom3x]);
 
+        // Sekcija 1b: Boja ekrana
+        var miColorRoot = new ToolStripMenuItem("Boja ekrana");
+        _miColorWhite = new ToolStripMenuItem("Bela (klasična)", null, (_, _) => SetScreenColor(Color.White));
+        _miColorGreen = new ToolStripMenuItem("Zelena (fosfor)", null, (_, _) => SetScreenColor(Color.FromArgb(51, 255, 51)));
+        _miColorAmber = new ToolStripMenuItem("Ćilibarska (Amber)", null, (_, _) => SetScreenColor(Color.FromArgb(255, 176, 0)));
+        _miColorCyan = new ToolStripMenuItem("Svetloplava (Cijan)", null, (_, _) => SetScreenColor(Color.FromArgb(0, 235, 255)));
+        _miColorCustom = new ToolStripMenuItem("Izaberi boju...", null, (_, _) => ChooseCustomScreenColor());
+        miColorRoot.DropDownItems.AddRange([
+            _miColorWhite,
+            _miColorGreen,
+            _miColorAmber,
+            _miColorCyan,
+            new ToolStripSeparator(),
+            _miColorCustom
+        ]);
+
         // Sekcija 2: Brzina CPU
         var miSpeedRoot = new ToolStripMenuItem("Brzina CPU");
-        _miSpeed100 = new ToolStripMenuItem("100% (1.0 MHz)", null, (_, _) => SetCpuSpeed(1.0));
-        _miSpeed50 = new ToolStripMenuItem("50% (0.5 MHz)", null, (_, _) => SetCpuSpeed(0.5));
-        _miSpeed33 = new ToolStripMenuItem("33% (0.33 MHz)", null, (_, _) => SetCpuSpeed(0.33));
-        miSpeedRoot.DropDownItems.AddRange([_miSpeed100, _miSpeed50, _miSpeed33]);
+        _miSpeed100 = new ToolStripMenuItem("100% (1 MHz — normalno)", null, (_, _) => SetCpuSpeed(1.0));
+        _miSpeed200 = new ToolStripMenuItem("200% (2 MHz)", null, (_, _) => SetCpuSpeed(2.0));
+        _miSpeed500 = new ToolStripMenuItem("500% (5 MHz)", null, (_, _) => SetCpuSpeed(5.0));
+        _miSpeed1000 = new ToolStripMenuItem("1000% (10 MHz)", null, (_, _) => SetCpuSpeed(10.0));
+        _miSpeedMax = new ToolStripMenuItem("Maksimalno (bez ograničenja)", null, (_, _) => SetCpuSpeed(0.0));
+        miSpeedRoot.DropDownItems.AddRange([_miSpeed100, _miSpeed200, _miSpeed500, _miSpeed1000, _miSpeedMax]);
 
         // Sekcija 3: Vrsta ROM-a
         var miRomRoot = new ToolStripMenuItem("Vrsta ROM-a");
@@ -176,6 +203,7 @@ public partial class MainForm : Form
 
         _settingsMenu.Items.AddRange([
             miZoomRoot,
+            miColorRoot,
             miSpeedRoot,
             miRomRoot,
             miLoadTap,
@@ -231,8 +259,9 @@ public partial class MainForm : Form
         Controls.Add(_screenControl);
         Controls.Add(_topPanel);
 
-        SetScreenScale(3); // Inicijalno najveći ekran (3x)
-        SetCpuSpeed(1.0);  // Inicijalno 1.0 MHz
+        SetScreenScale(3);          // Inicijalno najveći ekran (3x)
+        SetScreenColor(Color.White); // Inicijalno bela
+        SetCpuSpeed(1.0);           // Inicijalno 1.0 MHz
         LoadInitialEpromFiles();
         UpdateTapeMenuState();
 
@@ -266,12 +295,46 @@ public partial class MainForm : Form
         _screenControl.Focus();
     }
 
+    private void SetScreenColor(Color color)
+    {
+        _screenColor = color;
+        _miColorWhite.Checked = color.ToArgb() == Color.White.ToArgb();
+        _miColorGreen.Checked = color.ToArgb() == Color.FromArgb(51, 255, 51).ToArgb();
+        _miColorAmber.Checked = color.ToArgb() == Color.FromArgb(255, 176, 0).ToArgb();
+        _miColorCyan.Checked = color.ToArgb() == Color.FromArgb(0, 235, 255).ToArgb();
+        _miColorCustom.Checked = !(_miColorWhite.Checked || _miColorGreen.Checked || _miColorAmber.Checked || _miColorCyan.Checked);
+        _screenControl.Invalidate();
+        _screenControl.Focus();
+    }
+
+    private void ChooseCustomScreenColor()
+    {
+        using var dialog = new ColorDialog
+        {
+            Color = _screenColor,
+            FullOpen = true
+        };
+
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+        {
+            SetScreenColor(dialog.Color);
+        }
+        else
+        {
+            _screenControl.Focus();
+        }
+    }
+
     private void SetCpuSpeed(double factor)
     {
         _cpuSpeedFactor = factor;
+        _machine.ThrottleKeyRepeat = factor <= 0.0 || factor > 1.01;
+
         _miSpeed100.Checked = Math.Abs(factor - 1.0) < 0.01;
-        _miSpeed50.Checked = Math.Abs(factor - 0.5) < 0.01;
-        _miSpeed33.Checked = Math.Abs(factor - 0.33) < 0.01;
+        _miSpeed200.Checked = Math.Abs(factor - 2.0) < 0.01;
+        _miSpeed500.Checked = Math.Abs(factor - 5.0) < 0.01;
+        _miSpeed1000.Checked = Math.Abs(factor - 10.0) < 0.01;
+        _miSpeedMax.Checked = factor <= 0.0;
         _screenControl.Focus();
     }
 
@@ -539,11 +602,16 @@ public partial class MainForm : Form
         _machine.UpdateKeyboardState(_pressedKeys.Contains);
 
         bool turboTape = _tapeTurbo && _machine.Tape.IsActivelyReading(_machine.Cpu.Cycles);
-        int cycles = (_machine.IsAutoTyping || turboTape)
-            ? 250_000
+        bool maxSpeed = _cpuSpeedFactor <= 0.0;
+        int cycles = (_machine.IsAutoTyping || turboTape || maxSpeed)
+            ? 500_000
             : Math.Max(1_000, (int)Math.Round(elapsedSec * 1_000_000.0 * _cpuSpeedFactor));
 
-        _machine.StepCycles(cycles);
+        double audioScale = maxSpeed
+            ? Math.Max(1.0, cycles / (elapsedSec * 1_000_000.0))
+            : Math.Max(1.0, _cpuSpeedFactor);
+
+        _machine.StepCycles(cycles, audioScale);
 
         if (_machine.Tape.IsLoaded)
             UpdateTapeMenuState();
@@ -551,7 +619,7 @@ public partial class MainForm : Form
         OraoVideoRenderer.Render(
             _machine.Memory.AsSpan(OraoMachine.VideoRamStart, OraoMachine.VideoRamLength),
             _screenBitmap,
-            Color.White,
+            _screenColor,
             Color.Black);
 
         _screenControl.Invalidate();
@@ -563,7 +631,8 @@ public partial class MainForm : Form
         if (key is Keys.Return or Keys.Space or Keys.Tab or Keys.Back or
             Keys.Up or Keys.Down or Keys.Left or Keys.Right)
         {
-            _pressedKeys.Add(key);
+            if (_pressedKeys.Add(key))
+                _machine.NotifyKeyActivity(resetRepeatCooldown: true);
             return true;
         }
 
@@ -572,7 +641,10 @@ public partial class MainForm : Form
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        _pressedKeys.Add(NormalizeKey(e.KeyCode));
+        Keys key = NormalizeKey(e.KeyCode);
+        if (_pressedKeys.Add(key))
+            _machine.NotifyKeyActivity(resetRepeatCooldown: true);
+
         e.Handled = true;
         e.SuppressKeyPress = true;
         base.OnKeyDown(e);
@@ -580,7 +652,11 @@ public partial class MainForm : Form
 
     protected override void OnKeyUp(KeyEventArgs e)
     {
-        _pressedKeys.Remove(NormalizeKey(e.KeyCode));
+        Keys key = NormalizeKey(e.KeyCode);
+        _pressedKeys.Remove(key);
+        if (_pressedKeys.All(k => k is Keys.LShiftKey or Keys.LControlKey))
+            _machine.NotifyKeyActivity(resetRepeatCooldown: true);
+
         e.Handled = true;
         base.OnKeyUp(e);
     }
