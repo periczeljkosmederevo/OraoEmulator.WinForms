@@ -197,11 +197,6 @@ public sealed class OraoMachine : IDisposable
             Cpu.Step();
         }
 
-        if (!IsAutoTyping && !Tape.IsPlaying)
-        {
-            Audio.RenderFrame(startCycles, Cpu.Cycles);
-        }
-
         Tape.CheckAutoStop(Cpu.Cycles);
 
         if (!IsAutoTyping && !Tape.IsActivelyReading(Cpu.Cycles))

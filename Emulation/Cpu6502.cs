@@ -219,8 +219,10 @@ public sealed class Cpu6502
     {
         if (addr.HasValue && GetFlag(flag) == expected)
         {
+            ushort nextPc = (ushort)((Pc + 1) & 0xFFFF);
+            ushort targetPc = (ushort)((addr.Value + 1) & 0xFFFF);
+            Cycles += (nextPc & 0xFF00) != (targetPc & 0xFF00) ? 2 : 1;
             Pc = addr.Value;
-            Cycles += 1;
         }
     }
 
@@ -539,14 +541,14 @@ public sealed class Cpu6502
         }, AddrMode.Implied, 7); // BRK
 
         // Grananja
-        table[0xB0] = new(a => Branch(a, CarryFlag, true), AddrMode.Relative, 4);     // BCS
-        table[0x90] = new(a => Branch(a, CarryFlag, false), AddrMode.Relative, 4);    // BCC
-        table[0xF0] = new(a => Branch(a, ZeroFlag, true), AddrMode.Relative, 4);      // BEQ
-        table[0xD0] = new(a => Branch(a, ZeroFlag, false), AddrMode.Relative, 4);     // BNE
-        table[0x30] = new(a => Branch(a, NegativeFlag, true), AddrMode.Relative, 4);  // BMI
-        table[0x10] = new(a => Branch(a, NegativeFlag, false), AddrMode.Relative, 4); // BPL
-        table[0x70] = new(a => Branch(a, OverflowFlag, true), AddrMode.Relative, 3);  // BVS
-        table[0x50] = new(a => Branch(a, OverflowFlag, false), AddrMode.Relative, 3); // BVC
+        table[0xB0] = new(a => Branch(a, CarryFlag, true), AddrMode.Relative, 2);     // BCS
+        table[0x90] = new(a => Branch(a, CarryFlag, false), AddrMode.Relative, 2);    // BCC
+        table[0xF0] = new(a => Branch(a, ZeroFlag, true), AddrMode.Relative, 2);      // BEQ
+        table[0xD0] = new(a => Branch(a, ZeroFlag, false), AddrMode.Relative, 2);     // BNE
+        table[0x30] = new(a => Branch(a, NegativeFlag, true), AddrMode.Relative, 2);  // BMI
+        table[0x10] = new(a => Branch(a, NegativeFlag, false), AddrMode.Relative, 2); // BPL
+        table[0x70] = new(a => Branch(a, OverflowFlag, true), AddrMode.Relative, 2);  // BVS
+        table[0x50] = new(a => Branch(a, OverflowFlag, false), AddrMode.Relative, 2); // BVC
 
         return table;
     }
