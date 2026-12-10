@@ -1,4 +1,3 @@
-using System.Drawing.Drawing2D;
 using OraoEmulator.WinForms.Emulation;
 
 namespace OraoEmulator.WinForms;
@@ -10,12 +9,14 @@ public partial class MainForm : Form
     private readonly HashSet<Keys> _pressedKeys = [];
     private readonly System.Windows.Forms.Timer _tickTimer;
 
-    private readonly Panel _screenPanel;
+    private readonly OraoScreenControl _screenControl;
     private readonly Label _statusLabel;
 
     public MainForm()
     {
         Text = "ORAO Emulator — C# WinForms (.NET 10)";
+        BackColor = Color.Black;
+        ForeColor = Color.FromArgb(225, 225, 225);
         ClientSize = new Size(560, 610);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -27,56 +28,61 @@ public partial class MainForm : Form
             Dock = DockStyle.Top,
             Height = 44,
             Padding = new Padding(8, 8, 8, 4),
-            BackColor = Color.FromArgb(240, 240, 240)
+            BackColor = Color.Black,
+            WrapContents = false
         };
 
-        var btnLoadRom = new Button { Text = "Učitaj ROM/CRT...", Width = 125, Height = 28 };
-        var btnWarmReset = new Button { Text = "Warm Reset", Width = 100, Height = 28 };
-        var btnColdReset = new Button { Text = "Cold Reset", Width = 100, Height = 28 };
+        var btnLoadRom = new NonSelectableButton { Text = "Učitaj ROM/CRT...", Width = 130, Height = 28 };
+        var btnWarmReset = new NonSelectableButton { Text = "Warm Reset", Width = 100, Height = 28 };
+        var btnColdReset = new NonSelectableButton { Text = "Cold Reset", Width = 100, Height = 28 };
         _statusLabel = new Label
         {
             Text = "EPROM nije učitan",
             AutoSize = true,
+            BackColor = Color.Black,
+            ForeColor = Color.FromArgb(180, 180, 180),
             Padding = new Padding(10, 6, 0, 0)
         };
 
         btnLoadRom.Click += (_, _) =>
         {
             LoadRomOrCrtDialog();
-            Focus();
+            _screenControl.Focus();
         };
 
         btnWarmReset.Click += (_, _) =>
         {
             _machine.WarmReset();
-            Focus();
+            _screenControl.Focus();
         };
 
         btnColdReset.Click += (_, _) =>
         {
             _machine.ColdReset();
-            Focus();
+            _screenControl.Focus();
         };
 
         topPanel.Controls.AddRange([btnLoadRom, btnWarmReset, btnColdReset, _statusLabel]);
 
-        _screenPanel = new Panel
+        _screenControl = new OraoScreenControl
         {
             Location = new Point(24, 56),
-            Size = new Size(512, 512),
-            BackColor = Color.Black
+            Size = new Size(512, 512)
         };
-        _screenPanel.Paint += OnScreenPanelPaint;
-        _screenPanel.MouseDown += (_, _) => Focus();
+        _screenControl.SetFrameBuffer(_screenBitmap);
+        _screenControl.MouseDown += (_, _) => _screenControl.Focus();
 
         Controls.Add(topPanel);
-        Controls.Add(_screenPanel);
+        Controls.Add(_screenControl);
 
         LoadInitialEpromFiles();
 
         _tickTimer = new System.Windows.Forms.Timer { Interval = 20 }; // ~50 Hz osvežavanje
         _tickTimer.Tick += OnTimerTick;
         _tickTimer.Start();
+
+        Load += (_, _) => _screenControl.Focus();
+        Deactivate += (_, _) => _pressedKeys.Clear();
     }
 
     private void LoadInitialEpromFiles()
@@ -141,7 +147,7 @@ public partial class MainForm : Form
 
     private void OnTimerTick(object? sender, EventArgs e)
     {
-        _machine.UpdateKeyboardState(k => _pressedKeys.Contains(k));
+        _machine.UpdateKeyboardState(_pressedKeys.Contains);
 
         // Približno 1 MHz kroz 50 Hz tikove -> ~20.000 ciklusa po tiku
         _machine.StepCycles(20_000);
@@ -152,27 +158,43 @@ public partial class MainForm : Form
             Color.White,
             Color.Black);
 
-        _screenPanel.Invalidate();
+        _screenControl.Invalidate();
     }
 
-    private void OnScreenPanelPaint(object? sender, PaintEventArgs e)
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        e.Graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
-        e.Graphics.PixelOffsetMode = PixelOffsetMode.Half;
-        e.Graphics.DrawImage(_screenBitmap, new Rectangle(0, 0, _screenPanel.Width, _screenPanel.Height));
+        Keys key = NormalizeKey(keyData & Keys.KeyCode);
+        if (key is Keys.Return or Keys.Space or Keys.Tab or Keys.Back or
+            Keys.Up or Keys.Down or Keys.Left or Keys.Right)
+        {
+            _pressedKeys.Add(key);
+            return true;
+        }
+
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        _pressedKeys.Add(e.KeyCode);
+        _pressedKeys.Add(NormalizeKey(e.KeyCode));
+        e.Handled = true;
+        e.SuppressKeyPress = true;
         base.OnKeyDown(e);
     }
 
     protected override void OnKeyUp(KeyEventArgs e)
     {
-        _pressedKeys.Remove(e.KeyCode);
+        _pressedKeys.Remove(NormalizeKey(e.KeyCode));
+        e.Handled = true;
         base.OnKeyUp(e);
     }
+
+    private static Keys NormalizeKey(Keys key) => key switch
+    {
+        Keys.ShiftKey => Keys.LShiftKey,
+        Keys.ControlKey => Keys.LControlKey,
+        _ => key
+    };
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
