@@ -125,4 +125,11 @@ public sealed class OraoMachine
         byte hi = ReadByte((ushort)(addr + 1));
         return (ushort)((hi << 8) | lo);
     }
+
+    public byte[] CrtData { get; private set; } = Array.Empty<byte>();
+
+    public void LoadCrt(string filePath)
+    {
+        CrtData = File.ReadAllBytes(filePath);
+    }
 }
