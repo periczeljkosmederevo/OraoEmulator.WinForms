@@ -538,7 +538,7 @@ public partial class MainForm : Form
 
         _machine.UpdateKeyboardState(_pressedKeys.Contains);
 
-        bool turboTape = _machine.Tape.IsPlaying && _tapeTurbo;
+        bool turboTape = _tapeTurbo && _machine.Tape.IsActivelyReading(_machine.Cpu.Cycles);
         int cycles = (_machine.IsAutoTyping || turboTape)
             ? 250_000
             : Math.Max(1_000, (int)Math.Round(elapsedSec * 1_000_000.0 * _cpuSpeedFactor));

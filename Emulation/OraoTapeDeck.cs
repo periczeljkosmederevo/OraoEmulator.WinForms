@@ -121,6 +121,20 @@ public sealed class OraoTapeDeck
         return _phaseHigh ? (byte)0xFF : (byte)0xBF;
     }
 
+    public bool IsActivelyReading(long cpuCycles)
+    {
+        return IsPlaying && _lastReadCycle >= 0 && (cpuCycles - _lastReadCycle) < 20_000;
+    }
+
+    public void CheckAutoStop(long cpuCycles)
+    {
+        if (IsPlaying && _lastReadCycle >= 0 && ProgressPercent >= 95 && (cpuCycles - _lastReadCycle) > 250_000)
+        {
+            Stop();
+        }
+    }
+
+
     private static int DetectTapeStreamStart(byte[] data)
     {
         if (data.Length > 360 && data[0] == (byte)'h' && data[1] == 0x01 && data[2] == 0x00)

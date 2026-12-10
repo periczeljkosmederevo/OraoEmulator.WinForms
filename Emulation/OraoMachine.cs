@@ -25,13 +25,13 @@ public sealed class OraoMachine : IDisposable
     // Matrica tastature iz Python verzije: adresa -> niz tastera (bitovi 16, 32, 64, 128)
     private static readonly Dictionary<ushort, Keys[]> KeyboardMatrix = new()
     {
-        [0x83FE] = [Keys.P, Keys.Oem5, Keys.OemOpenBrackets, Keys.OemSemicolon],
-        [0x83FF] = [Keys.OemMinus, Keys.D0],
-        [0x85FE] = [Keys.Oem2, Keys.Oemtilde, Keys.Oem6, Keys.Oemplus],
-        [0x85FF] = [Keys.Back, Keys.Oem7],
+        [0x83FE] = [Keys.P, Keys.OemCloseBrackets, Keys.OemOpenBrackets, Keys.OemMinus],
+        [0x83FF] = [Keys.Oem2, Keys.D0],
+        [0x85FE] = [Keys.OemSemicolon, Keys.OemQuotes, Keys.Oem5, Keys.Oemplus],
+        [0x85FF] = [Keys.Back, Keys.Oemtilde],
         [0x86FE] = [Keys.F, Keys.H, Keys.G, Keys.N],
         [0x86FF] = [Keys.B, Keys.V],
-        [0x877E] = [Keys.D, Keys.A, Keys.S, Keys.Z],
+        [0x877E] = [Keys.D, Keys.A, Keys.S, Keys.Y],
         [0x877F] = [Keys.X, Keys.C],
         [0x87BE] = [Keys.L, Keys.J, Keys.K, Keys.M],
         [0x87BF] = [Keys.Oemcomma, Keys.OemPeriod],
@@ -39,7 +39,7 @@ public sealed class OraoMachine : IDisposable
         [0x87DF] = [Keys.D2, Keys.D3],
         [0x87EE] = [Keys.O, Keys.I, Keys.U, Keys.D7],
         [0x87EF] = [Keys.D8, Keys.D9],
-        [0x87F6] = [Keys.R, Keys.Y, Keys.T, Keys.D6],
+        [0x87F6] = [Keys.R, Keys.Z, Keys.T, Keys.D6],
         [0x87F7] = [Keys.D5, Keys.D4],
         [0x87FA] = [Keys.F1, Keys.F2, Keys.F3, Keys.F4],
         [0x87FD] = [Keys.Return, Keys.LControlKey],
@@ -198,6 +198,13 @@ public sealed class OraoMachine : IDisposable
         }
 
         if (!IsAutoTyping && !Tape.IsPlaying)
+        {
+            Audio.RenderFrame(startCycles, Cpu.Cycles);
+        }
+
+        Tape.CheckAutoStop(Cpu.Cycles);
+
+        if (!IsAutoTyping && !Tape.IsActivelyReading(Cpu.Cycles))
         {
             Audio.RenderFrame(startCycles, Cpu.Cycles);
         }
