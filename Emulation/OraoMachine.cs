@@ -1,9 +1,128 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
+﻿using System.Runtime.CompilerServices;
 
 namespace OraoEmulator.WinForms.Emulation;
 
-internal class OraoMachine
+public sealed class OraoMachine
 {
+    public const int RamSize = 65536;
+    public const ushort VideoRamStart = 0x6000;
+    public const int VideoRamLength = 0x2000; // 8192 bajta = 256x256 bitova
+
+    public byte[] Memory { get; } = new byte[RamSize];
+    public Cpu6502 Cpu { get; }
+
+    private byte[] _romBytes = Array.Empty<byte>();
+    private ushort _romLoadAddress = 0xC000;
+
+    // Matrica tastature iz Python verzije: adresa -> niz tastera (bitovi 16, 32, 64, 128)
+    private static readonly Dictionary<ushort, Keys[]> KeyboardMatrix = new()
+    {
+        [0x83FE] = [Keys.P, Keys.Oem5, Keys.OemOpenBrackets, Keys.OemSemicolon],
+        [0x83FF] = [Keys.OemMinus, Keys.D0],
+        [0x85FE] = [Keys.Oem2, Keys.Oemtilde, Keys.Oem6, Keys.Oemplus],
+        [0x85FF] = [Keys.Back, Keys.Oem7],
+        [0x86FE] = [Keys.F, Keys.H, Keys.G, Keys.N],
+        [0x86FF] = [Keys.B, Keys.V],
+        [0x877E] = [Keys.D, Keys.A, Keys.S, Keys.Z],
+        [0x877F] = [Keys.X, Keys.C],
+        [0x87BE] = [Keys.L, Keys.J, Keys.K, Keys.M],
+        [0x87BF] = [Keys.Oemcomma, Keys.OemPeriod],
+        [0x87DE] = [Keys.E, Keys.Q, Keys.W, Keys.D1],
+        [0x87DF] = [Keys.D2, Keys.D3],
+        [0x87EE] = [Keys.O, Keys.I, Keys.U, Keys.D7],
+        [0x87EF] = [Keys.D8, Keys.D9],
+        [0x87F6] = [Keys.R, Keys.Y, Keys.T, Keys.D6],
+        [0x87F7] = [Keys.D5, Keys.D4],
+        [0x87FA] = [Keys.F1, Keys.F2, Keys.F3, Keys.F4],
+        [0x87FD] = [Keys.Return, Keys.LControlKey],
+        [0x87FC] = [Keys.Left, Keys.Up, Keys.Down, Keys.Right],
+        [0x87FB] = [Keys.Space, Keys.LShiftKey]
+    };
+
+    public OraoMachine()
+    {
+        Cpu = new Cpu6502(this);
+        ColdReset();
+    }
+
+    public void LoadRom(string filePath, ushort loadAddress = 0xC000)
+    {
+        _romBytes = File.ReadAllBytes(filePath);
+        _romLoadAddress = loadAddress;
+        ColdReset();
+    }
+
+    public void ColdReset()
+    {
+        Array.Fill(Memory, (byte)0xFF);
+        if (_romBytes.Length > 0)
+        {
+            int maxLen = Math.Min(_romBytes.Length, RamSize - _romLoadAddress);
+            Buffer.BlockCopy(_romBytes, 0, Memory, _romLoadAddress, maxLen);
+        }
+
+        WarmReset();
+    }
+
+    public void WarmReset()
+    {
+        ushort resetVec = ReadWord(0xFFFC);
+        ushort startPc = resetVec != 0xFFFF ? resetVec : (ushort)0xFF89;
+        Cpu.ResetRegisters(startPc);
+    }
+
+    /// <summary>
+    /// Kasnije iz ORAO BASKET-a: ubacuje kod iz Assemblera ili BASIC-a direktno u RAM.
+    /// </summary>
+    public void LoadCodeToMemory(ushort address, ReadOnlySpan<byte> bytes, ushort? jumpToPc = null)
+    {
+        if (address + bytes.Length > RamSize)
+            throw new ArgumentOutOfRangeException(nameof(address), "Podaci prelaze 64KB adresni prostor.");
+
+        bytes.CopyTo(Memory.AsSpan(address));
+        if (jumpToPc.HasValue)
+        {
+            Cpu.Pc = jumpToPc.Value;
+        }
+    }
+
+    public void UpdateKeyboardState(Func<Keys, bool> isKeyDown)
+    {
+        byte[] bitWeights = [16, 32, 64, 128];
+
+        foreach (var (address, keys) in KeyboardMatrix)
+        {
+            int mask = 0;
+            for (int i = 0; i < keys.Length && i < bitWeights.Length; i++)
+            {
+                if (isKeyDown(keys[i]))
+                    mask += bitWeights[i];
+            }
+
+            Memory[address] = (byte)(~mask & 0xFF);
+        }
+    }
+
+    public void StepCycles(int targetCycles)
+    {
+        long endCycles = Cpu.Cycles + targetCycles;
+        while (Cpu.Cycles < endCycles)
+        {
+            Cpu.Step();
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public byte ReadByte(ushort addr) => Memory[addr];
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void WriteByte(ushort addr, byte value) => Memory[addr] = value;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ushort ReadWord(ushort addr)
+    {
+        byte lo = ReadByte(addr);
+        byte hi = ReadByte((ushort)(addr + 1));
+        return (ushort)((hi << 8) | lo);
+    }
 }
