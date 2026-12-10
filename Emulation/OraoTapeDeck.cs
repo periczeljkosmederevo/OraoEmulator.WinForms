@@ -128,7 +128,7 @@ public sealed class OraoTapeDeck
 
     public void CheckAutoStop(long cpuCycles)
     {
-        if (IsPlaying && _lastReadCycle >= 0 && ProgressPercent >= 99 && (cpuCycles - _lastReadCycle) > 250_000)
+        if (IsPlaying && _lastReadCycle >= 0 && ProgressPercent >= 100 && (cpuCycles - _lastReadCycle) > 250_000)
         {
             Stop();
         }
