@@ -320,6 +320,9 @@ public partial class MainForm : Form
                     _machine.LoadCodeToMemory(seg.StartAddress, seg.Bytes);
                 }
 
+                _pressedKeys.Clear();
+                _machine.ClearAutoType();
+
                 if (tap.AutoStartAddress.HasValue)
                 {
                     _machine.Cpu.Pc = tap.AutoStartAddress.Value;
@@ -327,15 +330,20 @@ public partial class MainForm : Form
                 else
                 {
                     bool touchesInputVector = tap.Segments.Any(s =>
-                        s.StartAddress <= 0x0215 && s.StartAddress + s.Bytes.Length > 0x0214);
+        s.StartAddress <= 0x0215 && s.StartAddress + s.Bytes.Length > 0x0214);
                     bool touchesOutputVector = tap.Segments.Any(s =>
-                        s.StartAddress <= 0x0217 && s.StartAddress + s.Bytes.Length > 0x0216);
+        s.StartAddress <= 0x0217 && s.StartAddress + s.Bytes.Length > 0x0216);
 
                     ushort inputVec = (ushort)(_machine.Memory[0x0214] | (_machine.Memory[0x0215] << 8));
-                    if (touchesInputVector && inputVec is not (0xE500 or 0xFFFF or 0x0000))
+                    ushort outputVec = (ushort)(_machine.Memory[0x0216] | (_machine.Memory[0x0217] << 8));
+
+                    if (touchesInputVector && inputVec is not (0xE500 or 0xFFFF or 0x0000) && inputVec < 0xC000)
                     {
-                        _machine.Memory[0x00FC] = 0; // briše poslednji taster iz CRT bafera
                         _machine.Cpu.Pc = inputVec;
+                    }
+                    else if (touchesOutputVector && outputVec is not (0xE762 or 0xE745 or 0xFFFF or 0x0000) && outputVec < 0xC000)
+                    {
+                        _machine.Cpu.Pc = outputVec;
                     }
                     else if (touchesOutputVector)
                     {
@@ -343,9 +351,8 @@ public partial class MainForm : Form
                     }
                     else
                     {
-                        string summary = string.Join(
-                            Environment.NewLine,
-                            tap.Segments.Select(s => $"- '{s.Name}' ({s.Bytes.Length} B) -> ${s.StartAddress:X4} ({s.StartAddress})"));
+                        string summary = string.Join(Environment.NewLine,
+                                                     tap.Segments.Select(s => $"- '{s.Name}' ({s.Bytes.Length} B) -> ${s.StartAddress:X4} ({s.StartAddress})"));
 
                         MessageBox.Show(
                             this,
