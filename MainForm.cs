@@ -84,12 +84,12 @@ public partial class MainForm : Form
         var miWarmReset = new ToolStripMenuItem("Warm Reset", null, (_, _) =>
         {
             _machine.WarmReset();
-            _screenControl.Focus();
+            _screenControl?.Focus();
         });
         var miColdReset = new ToolStripMenuItem("Cold Reset", null, (_, _) =>
         {
             _machine.ColdReset();
-            _screenControl.Focus();
+            _screenControl?.Focus();
         });
 
         _settingsMenu.Items.AddRange([
@@ -100,7 +100,7 @@ public partial class MainForm : Form
             miColdReset
         ]);
 
-        _settingsMenu.Closed += (_, _) => _screenControl.Focus();
+        _settingsMenu.Closed += (_, _) => _screenControl?.Focus();
         _btnSettings.Click += (_, _) => _settingsMenu.Show(_btnSettings, new Point(0, _btnSettings.Height));
 
         _topPanel.Controls.Add(_btnSettings);
@@ -147,16 +147,16 @@ public partial class MainForm : Form
 
     private void LoadInitialEpromFiles()
     {
-        if (TryFindRomFile("ORAO13.ROM", out string? orao13))
+        if (TryFindRomFile("ORAO13.ROM", out string orao13))
         {
             _machine.LoadRom(orao13);
         }
-        else if (TryFindRomFile("BAS13.ROM", out string? bas13) && TryFindRomFile("CRT13.ROM", out string? crt13))
+        else if (TryFindRomFile("BAS13.ROM", out string bas13) && TryFindRomFile("CRT13.ROM", out string crt13))
         {
             _machine.LoadRom(bas13, OraoMemoryMap.RomC000Start, resetAfterLoad: false);
             _machine.LoadRom(crt13, OraoMemoryMap.RomE000Start, resetAfterLoad: true);
         }
-        else if (TryFindRomFile("BAS12.ROM", out string? bas12) && TryFindRomFile("CRT12.ROM", out string? crt12))
+        else if (TryFindRomFile("BAS12.ROM", out string bas12) && TryFindRomFile("CRT12.ROM", out string crt12))
         {
             _machine.LoadRom(bas12, OraoMemoryMap.RomC000Start, resetAfterLoad: false);
             _machine.LoadRom(crt12, OraoMemoryMap.RomE000Start, resetAfterLoad: true);
@@ -167,7 +167,7 @@ public partial class MainForm : Form
 
     private void LoadPresetRom16K(string fileName)
     {
-        if (TryFindRomFile(fileName, out string? path))
+        if (TryFindRomFile(fileName, out string path))
         {
             _machine.LoadRom(path);
             UpdateRomMenuChecks();
@@ -181,7 +181,7 @@ public partial class MainForm : Form
 
     private void LoadPresetRomPair(string basFile, string crtFile)
     {
-        if (TryFindRomFile(basFile, out string? basPath) && TryFindRomFile(crtFile, out string? crtPath))
+        if (TryFindRomFile(basFile, out string basPath) && TryFindRomFile(crtFile, out string crtPath))
         {
             _machine.LoadRom(basPath, OraoMemoryMap.RomC000Start, resetAfterLoad: false);
             _machine.LoadRom(crtPath, OraoMemoryMap.RomE000Start, resetAfterLoad: true);

@@ -107,12 +107,12 @@ public sealed class OraoMemoryMap
 
     public void Write(ushort address, byte value)
     {
-        if (_romC000Loaded && address >= RomC000Start && address < RomC000Start + RomBlockSize)
+        if (_romC000Loaded && address >= RomC000Start && address < RomE000Start)
         {
             return;
         }
 
-        if (_romE000Loaded && address >= RomE000Start && address < RomE000Start + RomBlockSize)
+        if (_romE000Loaded && address >= RomE000Start)
         {
             return;
         }
