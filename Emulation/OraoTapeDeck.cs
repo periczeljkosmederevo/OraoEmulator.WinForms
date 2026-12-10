@@ -2,9 +2,9 @@
 
 public sealed class OraoTapeDeck
 {
-    private const int Bit0HalfPeriodCycles = 200; // 400 ciklusa perioda -> X ~ 36 (< 51)
-    private const int Bit1HalfPeriodCycles = 400; // 800 ciklusa perioda -> X ~ 72 (>= 51)
-    private const long MaxReadGapCycles = 5_000;
+    private const int Bit0HalfPeriodCycles = 180; // 360 ciklusa perioda -> X ~ 32 (< 51)
+    private const int Bit1HalfPeriodCycles = 500; // 1000 ciklusa perioda -> X ~ 90 (>> 51)
+    private const long MaxReadGapCycles = 64;
 
     private byte[] _tapeBytes = [];
     private int _startOffset;
@@ -85,7 +85,7 @@ public sealed class OraoTapeDeck
         long delta = cpuCycles - _lastReadCycle;
         _lastReadCycle = cpuCycles;
 
-        // Ako CPU nije čitao kasetu duže vreme (npr. korisnik kuca u BASIC-u ili je pauza između blokova), ne preskači traku
+        // Ako CPU obrađuje bajt/ekran između dva čitanja ($87FF), ne troši cikluse narednog bita
         if (delta > 0 && delta <= MaxReadGapCycles)
         {
             _phaseCycles += delta;
@@ -123,7 +123,6 @@ public sealed class OraoTapeDeck
 
     private static int DetectTapeStreamStart(byte[] data)
     {
-        // Standardni ORAO .tap fajl ima 360 B zaglavlje ('h' 01 00 ...), zatim 0xFF pilot ton
         if (data.Length > 360 && data[0] == (byte)'h' && data[1] == 0x01 && data[2] == 0x00)
         {
             for (int i = 360; i < data.Length; i++)

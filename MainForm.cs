@@ -40,6 +40,9 @@ public partial class MainForm : Form
     private double _cpuSpeedFactor = 1.0;
     private bool _tapeTurbo = true;
 
+    private readonly Panel _tapeProgressBar;
+    private readonly Label _lblTapeStatus;
+
     public MainForm()
     {
         Text = "ORAO Emulator — C# WinForms (.NET 10)";
@@ -188,6 +191,39 @@ public partial class MainForm : Form
 
         _topPanel.Controls.Add(_btnSettings);
 
+        _tapeProgressBar = new Panel
+        {
+            Location = new Point(144, 12),
+            Size = new Size(160, 16),
+            BackColor = Color.FromArgb(28, 28, 28),
+            BorderStyle = BorderStyle.FixedSingle,
+            Visible = false
+        };
+        _tapeProgressBar.Paint += (_, e) =>
+        {
+            int pct = _machine.Tape.ProgressPercent;
+            if (pct <= 0)
+                return;
+
+            int fillW = (int)Math.Round((_tapeProgressBar.ClientSize.Width) * (pct / 100.0));
+            using var brush = new SolidBrush(_machine.Tape.IsPlaying
+        ? Color.FromArgb(0, 185, 95)
+        : Color.FromArgb(95, 130, 180));
+            e.Graphics.FillRectangle(brush, 0, 0, fillW, _tapeProgressBar.ClientSize.Height);
+        };
+
+        _lblTapeStatus = new Label
+        {
+            Location = new Point(312, 11),
+            AutoSize = true,
+            ForeColor = Color.FromArgb(200, 200, 200),
+            BackColor = Color.Black,
+            Text = string.Empty
+        };
+
+        _topPanel.Controls.Add(_tapeProgressBar);
+        _topPanel.Controls.Add(_lblTapeStatus);
+
         _screenControl = new OraoScreenControl();
         _screenControl.SetFrameBuffer(_screenBitmap);
         _screenControl.MouseDown += (_, _) => _screenControl.Focus();
@@ -212,7 +248,7 @@ public partial class MainForm : Form
     {
         _screenScale = Math.Clamp(scale, 1, 3);
         int screenSide = OraoVideoRenderer.Width * _screenScale;
-        int clientWidth = Math.Max(screenSide + 32, 300);
+        int clientWidth = Math.Max(screenSide + 32, 480);
 
         int topHeight = _topPanel.Height;
         int screenX = (clientWidth - screenSide) / 2;
@@ -463,19 +499,25 @@ public partial class MainForm : Form
     {
         bool loaded = _machine.Tape.IsLoaded;
         bool playing = _machine.Tape.IsPlaying;
+        int pct = _machine.Tape.ProgressPercent;
 
         _miTapePlay.Enabled = loaded && !playing;
         _miTapeStop.Enabled = loaded && playing;
         _miTapeRewind.Enabled = loaded;
 
+        _tapeProgressBar.Visible = loaded;
+
         if (!loaded)
         {
             Text = "ORAO Emulator — C# WinForms (.NET 10)";
+            _lblTapeStatus.Text = string.Empty;
         }
         else
         {
-            string state = playing ? $"PLAY {_machine.Tape.ProgressPercent}%" : "STOP";
+            string state = playing ? $"PLAY {pct}%" : (pct >= 100 ? "KRAJ 100%" : $"STOP {pct}%");
             Text = $"ORAO Emulator — Kasetofon: {_machine.Tape.TapeName} [{state}]";
+            _lblTapeStatus.Text = $"{_machine.Tape.TapeName} — {state}";
+            _tapeProgressBar.Invalidate();
         }
     }
 
