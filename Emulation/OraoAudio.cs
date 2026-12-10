@@ -7,14 +7,16 @@ public sealed class OraoAudio : IDisposable
     public const int SampleRate = 44100;
     public const double CpuClockHz = 1_000_000.0;
     private const double CyclesPerSample = CpuClockHz / SampleRate;
-    private const int BufferCount = 6;
+    private const int BufferCount = 8;
     private const int MaxSamplesPerFrame = 2048;
     private const double Amplitude = 7000.0;
 
     private const int WaveMapper = -1;
     private const int WaveFormatPcm = 1;
-    private const int WhdrDone = 0x00000001;
-    private const int WhdrPrepared = 0x00000002;
+    private const uint WhdrDone = 0x00000001;
+
+    private static readonly int WaveHdrSize = Marshal.SizeOf<WaveHdr>();
+    private static readonly int DwFlagsOffset = (int)Marshal.OffsetOf<WaveHdr>(nameof(WaveHdr.dwFlags));
 
     private readonly List<(long Cycle, bool Level)> _toggleEvents = new(256);
     private readonly WaveSlot[] _slots = new WaveSlot[BufferCount];
@@ -157,22 +159,22 @@ public sealed class OraoAudio : IDisposable
     {
         if (slot.Prepared)
         {
-            waveOutUnprepareHeader(_hWaveOut, ref slot.Header, Marshal.SizeOf<WaveHdr>());
+            waveOutUnprepareHeader(_hWaveOut, slot.HeaderPtr, WaveHdrSize);
             slot.Prepared = false;
         }
 
-        slot.Header = new WaveHdr
+        var hdr = new WaveHdr
         {
             lpData = slot.PinnedSamples.AddrOfPinnedObject(),
             dwBufferLength = (uint)byteLength,
             dwFlags = 0
         };
+        Marshal.StructureToPtr(hdr, slot.HeaderPtr, fDeleteOld: false);
 
-        int headerSize = Marshal.SizeOf<WaveHdr>();
-        if (waveOutPrepareHeader(_hWaveOut, ref slot.Header, headerSize) == 0)
+        if (waveOutPrepareHeader(_hWaveOut, slot.HeaderPtr, WaveHdrSize) == 0)
         {
             slot.Prepared = true;
-            waveOutWrite(_hWaveOut, ref slot.Header, headerSize);
+            waveOutWrite(_hWaveOut, slot.HeaderPtr, WaveHdrSize);
         }
     }
 
@@ -186,7 +188,6 @@ public sealed class OraoAudio : IDisposable
         if (_initialized && _hWaveOut != IntPtr.Zero)
         {
             waveOutReset(_hWaveOut);
-            int headerSize = Marshal.SizeOf<WaveHdr>();
 
             foreach (WaveSlot slot in _slots)
             {
@@ -195,7 +196,7 @@ public sealed class OraoAudio : IDisposable
 
                 if (slot.Prepared)
                 {
-                    waveOutUnprepareHeader(_hWaveOut, ref slot.Header, headerSize);
+                    waveOutUnprepareHeader(_hWaveOut, slot.HeaderPtr, WaveHdrSize);
                     slot.Prepared = false;
                 }
 
@@ -212,19 +213,33 @@ public sealed class OraoAudio : IDisposable
     {
         public readonly short[] Samples;
         public GCHandle PinnedSamples;
-        public WaveHdr Header;
+        public IntPtr HeaderPtr;
         public bool Prepared;
 
         public WaveSlot(int maxSamples)
         {
             Samples = new short[maxSamples];
             PinnedSamples = GCHandle.Alloc(Samples, GCHandleType.Pinned);
+            HeaderPtr = Marshal.AllocHGlobal(WaveHdrSize);
         }
 
-        public bool IsAvailable() => !Prepared || (Header.dwFlags & WhdrDone) != 0;
+        public bool IsAvailable()
+        {
+            if (!Prepared)
+                return true;
+
+            uint flags = (uint)Marshal.ReadInt32(HeaderPtr, DwFlagsOffset);
+            return (flags & WhdrDone) != 0;
+        }
 
         public void Dispose()
         {
+            if (HeaderPtr != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(HeaderPtr);
+                HeaderPtr = IntPtr.Zero;
+            }
+
             if (PinnedSamples.IsAllocated)
                 PinnedSamples.Free();
         }
@@ -259,13 +274,13 @@ public sealed class OraoAudio : IDisposable
     private static extern int waveOutOpen(out IntPtr hWaveOut, int uDeviceId, ref WaveFormatEx lpFormat, IntPtr dwCallback, IntPtr dwInstance, int fdwOpen);
 
     [DllImport("winmm.dll")]
-    private static extern int waveOutPrepareHeader(IntPtr hWaveOut, ref WaveHdr lpWaveHdr, int uSize);
+    private static extern int waveOutPrepareHeader(IntPtr hWaveOut, IntPtr lpWaveHdr, int uSize);
 
     [DllImport("winmm.dll")]
-    private static extern int waveOutWrite(IntPtr hWaveOut, ref WaveHdr lpWaveHdr, int uSize);
+    private static extern int waveOutWrite(IntPtr hWaveOut, IntPtr lpWaveHdr, int uSize);
 
     [DllImport("winmm.dll")]
-    private static extern int waveOutUnprepareHeader(IntPtr hWaveOut, ref WaveHdr lpWaveHdr, int uSize);
+    private static extern int waveOutUnprepareHeader(IntPtr hWaveOut, IntPtr lpWaveHdr, int uSize);
 
     [DllImport("winmm.dll")]
     private static extern int waveOutReset(IntPtr hWaveOut);
