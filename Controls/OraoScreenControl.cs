@@ -1,6 +1,6 @@
 ﻿using System.Drawing.Drawing2D;
 
-namespace OraoEmulator.WinForms;
+namespace OraoEmulator.WinForms.Controls;
 
 public sealed class OraoScreenControl : Control
 {

@@ -1,3 +1,4 @@
+using OraoEmulator.WinForms.Controls;
 using OraoEmulator.WinForms.Emulation;
 
 namespace OraoEmulator.WinForms;
