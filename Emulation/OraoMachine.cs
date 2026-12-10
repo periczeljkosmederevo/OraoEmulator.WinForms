@@ -16,8 +16,9 @@ public sealed class OraoMachine : IDisposable
     public OraoAudio Audio { get; } = new();
 
     private readonly Queue<byte> _autoTypeBytes = new();
+    private bool _autoTypeKickPending;
 
-    public bool IsAutoTyping => _autoTypeBytes.Count > 0;
+    public bool IsAutoTyping => _autoTypeBytes.Count > 0 || _autoTypeKickPending;
 
     // Matrica tastature iz Python verzije: adresa -> niz tastera (bitovi 16, 32, 64, 128)
     private static readonly Dictionary<ushort, Keys[]> KeyboardMatrix = new()
@@ -132,11 +133,18 @@ public sealed class OraoMachine : IDisposable
             byte b = (byte)(ch & 0x7F);
             _autoTypeBytes.Enqueue(b);
         }
+
+        // Ako je CPU već unutar GETKEY petlje ($E500+), pritisni jedan Return da izađe i pozove $E500
+        if (_autoTypeBytes.Count > 0 && Cpu.Pc != RomGetKeyAddress)
+        {
+            _autoTypeKickPending = true;
+        }
     }
 
     public void ClearAutoType()
     {
         _autoTypeBytes.Clear();
+        _autoTypeKickPending = false;
     }
 
     public void UpdateKeyboardState(Func<Keys, bool> isKeyDown)
@@ -148,7 +156,8 @@ public sealed class OraoMachine : IDisposable
             int mask = 0;
             for (int i = 0; i < keys.Length && i < bitWeights.Length; i++)
             {
-                if (isKeyDown(keys[i]))
+                bool kickReturn = _autoTypeKickPending && keys[i] == Keys.Return;
+                if (kickReturn || isKeyDown(keys[i]))
                     mask += bitWeights[i];
             }
 
@@ -165,6 +174,12 @@ public sealed class OraoMachine : IDisposable
             // Direktno ubacivanje karaktera kada CRT ROM čeka taster na $E500 (GETKEY)
             if (_autoTypeBytes.Count > 0 && Cpu.Pc == RomGetKeyAddress)
             {
+                if (_autoTypeKickPending)
+                {
+                    _autoTypeKickPending = false;
+                    UpdateKeyboardState(_ => false);
+                }
+
                 byte ch = _autoTypeBytes.Dequeue();
                 Cpu.A = ch;
                 MemoryMap.WriteDebug(0x00FC, ch);
