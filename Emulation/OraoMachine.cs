@@ -8,10 +8,16 @@ public sealed class OraoMachine : IDisposable
     public const ushort VideoRamStart = OraoMemoryMap.VideoRamStart;
     public const int VideoRamLength = OraoMemoryMap.VideoRamSize; // 8192 bajta = 256x256 bitova
 
+    private const ushort RomGetKeyAddress = 0xE500;
+
     public OraoMemoryMap MemoryMap { get; } = new();
     public byte[] Memory => MemoryMap.RawArray;
     public Cpu6502 Cpu { get; }
     public OraoAudio Audio { get; } = new();
+
+    private readonly Queue<byte> _autoTypeBytes = new();
+
+    public bool IsAutoTyping => _autoTypeBytes.Count > 0;
 
     // Matrica tastature iz Python verzije: adresa -> niz tastera (bitovi 16, 32, 64, 128)
     private static readonly Dictionary<ushort, Keys[]> KeyboardMatrix = new()
@@ -98,6 +104,7 @@ public sealed class OraoMachine : IDisposable
         ushort startPc = resetVec != 0xFFFF ? resetVec : (ushort)0xFF89;
         Cpu.ResetRegisters(startPc);
         Audio.Reset();
+        ClearAutoType();
     }
 
     /// <summary>
@@ -113,6 +120,23 @@ public sealed class OraoMachine : IDisposable
         {
             Cpu.Pc = jumpToPc.Value;
         }
+    }
+
+    public void EnqueueAutoType(string text)
+    {
+        foreach (char ch in text)
+        {
+            if (ch == '\n')
+                continue;
+
+            byte b = (byte)(ch & 0x7F);
+            _autoTypeBytes.Enqueue(b);
+        }
+    }
+
+    public void ClearAutoType()
+    {
+        _autoTypeBytes.Clear();
     }
 
     public void UpdateKeyboardState(Func<Keys, bool> isKeyDown)
@@ -138,10 +162,27 @@ public sealed class OraoMachine : IDisposable
         long endCycles = startCycles + targetCycles;
         while (Cpu.Cycles < endCycles)
         {
+            // Direktno ubacivanje karaktera kada CRT ROM čeka taster na $E500 (GETKEY)
+            if (_autoTypeBytes.Count > 0 && Cpu.Pc == RomGetKeyAddress)
+            {
+                byte ch = _autoTypeBytes.Dequeue();
+                Cpu.A = ch;
+                MemoryMap.WriteDebug(0x00FC, ch);
+                Cpu.Flags = (byte)((Cpu.Flags & ~(Cpu6502.ZeroFlag | Cpu6502.NegativeFlag))
+                    | (ch == 0 ? Cpu6502.ZeroFlag : 0)
+                    | ((ch & 0x80) != 0 ? Cpu6502.NegativeFlag : 0));
+                Cpu.ReturnFromSubroutine();
+                Cpu.Cycles += 6;
+                continue;
+            }
+
             Cpu.Step();
         }
 
-        Audio.RenderFrame(startCycles, Cpu.Cycles);
+        if (!IsAutoTyping)
+        {
+            Audio.RenderFrame(startCycles, Cpu.Cycles);
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

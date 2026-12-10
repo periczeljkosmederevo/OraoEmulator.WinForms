@@ -1,5 +1,6 @@
 using OraoEmulator.WinForms.Controls;
 using OraoEmulator.WinForms.Emulation;
+using OraoEmulator.WinForms.IO;
 
 namespace OraoEmulator.WinForms;
 
@@ -82,7 +83,10 @@ public partial class MainForm : Form
             miRomCustom
         ]);
 
-        // Sekcija 3: Zvuk
+        // Sekcija 3: Programi (TAP)
+        var miLoadTap = new ToolStripMenuItem("Učitaj TAP...", null, (_, _) => LoadTapDialog());
+
+        // Sekcija 4: Zvuk
         _miSoundEnabled = new ToolStripMenuItem("Zvuk (Beeper)", null, (_, _) =>
         {
             _machine.Audio.Enabled = !_machine.Audio.Enabled;
@@ -93,7 +97,7 @@ public partial class MainForm : Form
             Checked = true
         };
 
-        // Sekcija 4: Reset
+        // Sekcija 5: Reset
         var miWarmReset = new ToolStripMenuItem("Warm Reset", null, (_, _) =>
         {
             _machine.WarmReset();
@@ -108,6 +112,7 @@ public partial class MainForm : Form
         _settingsMenu.Items.AddRange([
             miZoomRoot,
             miRomRoot,
+            miLoadTap,
             _miSoundEnabled,
             new ToolStripSeparator(),
             miWarmReset,
@@ -260,6 +265,47 @@ public partial class MainForm : Form
         _screenControl.Focus();
     }
 
+    private void LoadTapDialog()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Izaberi ORAO TAP datoteku",
+            InitialDirectory = AppContext.BaseDirectory,
+            Filter = "ORAO TAP fajlovi (*.tap)|*.tap|Svi fajlovi (*.*)|*.*"
+        };
+
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            _screenControl.Focus();
+            return;
+        }
+
+        try
+        {
+            OraoTapProgram tap = OraoTapLoader.LoadFromFile(dialog.FileName);
+            if (tap.Type == OraoTapType.Basic)
+            {
+                _machine.EnqueueAutoType(tap.BasicText + "\r");
+            }
+            else
+            {
+                _machine.LoadCodeToMemory(tap.StartAddress, tap.ObjectBytes);
+                MessageBox.Show(
+                    this,
+                    $"Objektni kod '{tap.Name}' ({tap.ObjectBytes.Length} B) je učitan na adresu ${tap.StartAddress:X4} ({tap.StartAddress}).",
+                    "TAP učitan",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Greška pri učitavanju TAP fajla", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        _screenControl.Focus();
+    }
+
     private void UpdateRomMenuChecks()
     {
         var map = _machine.MemoryMap;
@@ -274,8 +320,9 @@ public partial class MainForm : Form
     {
         _machine.UpdateKeyboardState(_pressedKeys.Contains);
 
-        // Približno 1 MHz kroz 50 Hz tikove -> ~20.000 ciklusa po tiku
-        _machine.StepCycles(20_000);
+        // Pri auto-type unosu BASIC TAP programa ubrzaj takt da se učita za ~1-2s
+        int cycles = _machine.IsAutoTyping ? 250_000 : 20_000;
+        _machine.StepCycles(cycles);
 
         OraoVideoRenderer.Render(
             _machine.Memory.AsSpan(OraoMachine.VideoRamStart, OraoMachine.VideoRamLength),

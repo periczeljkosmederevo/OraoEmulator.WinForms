@@ -60,6 +60,11 @@ public sealed class Cpu6502
         Cycles = 0;
     }
 
+    public void ReturnFromSubroutine()
+    {
+        Pc = (ushort)((PopWord() + 1) & 0xFFFF);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool GetFlag(byte flag) => (Flags & flag) != 0;
 
