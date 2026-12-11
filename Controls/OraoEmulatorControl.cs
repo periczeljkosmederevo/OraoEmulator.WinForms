@@ -322,11 +322,11 @@ public sealed class OraoEmulatorControl : UserControl
         if (coldReset)
         {
             _machine.ColdReset();
-            _machine.StepCycles(500_000, 1.0); // čekaj '*' u Monitoru
-            _machine.EnqueueAutoType("BC\r");   // ulazak u BASIC (Cold start)
-            _machine.StepCycles(500_000, 1.0); // čekaj 'MEM SIZE ?'
-            _machine.EnqueueAutoType("\r");     // potvrdi veličinu memorije
-            _machine.StepCycles(500_000, 1.0); // čekaj READY u BASIC-u
+            _machine.StepCycles(500_000, 1.0);   // čekaj '*' u Monitoru
+            _machine.EnqueueAutoType("BC\r");     // ulazak u BASIC (Cold start)
+            _machine.StepCycles(500_000, 1.0);   // čekaj 'MEM SIZE ?'
+            _machine.EnqueueAutoType("\r");       // potvrdi veličinu memorije
+            _machine.StepCycles(2_500_000, 1.0); // čekaj da BASIC završi RAM test ($AA) i dođe do READY
         }
 
         foreach (var (address, bytes) in segments)
