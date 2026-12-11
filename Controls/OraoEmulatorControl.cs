@@ -347,7 +347,7 @@ public sealed class OraoEmulatorControl : UserControl
         {
             string cmd = enterBasic
             ? $"LNK {execAddress}\r"
-            : $"G{execAddress:X4}\r";
+            : $"U{execAddress:X4}\r";
 
             _machine.EnqueueAutoType(cmd);
             _machine.UpdateKeyboardState(_ => false);
