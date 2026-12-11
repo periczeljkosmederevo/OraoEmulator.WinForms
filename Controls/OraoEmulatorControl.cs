@@ -317,18 +317,24 @@ public sealed class OraoEmulatorControl : UserControl
         IEnumerable<(ushort Address, byte[] Bytes)> segments,
         ushort execAddress,
         bool coldReset = true,
-        bool autoStart = true)
+        bool autoStart = true,
+        bool enterBasic = false)
     {
         if (coldReset)
         {
             _machine.ColdReset();
-            _machine.StepCycles(500_000, 1.0);        // Monitor '*'
-            _machine.EnqueueAutoType("BC\r");
-            _machine.UpdateKeyboardState(_ => false); // odmah aktiviraj taster za izlaz iz GETKEY
-            _machine.StepCycles(500_000, 1.0);        // BASIC 'MEM SIZE ?'
-            _machine.EnqueueAutoType("\r");
-            _machine.UpdateKeyboardState(_ => false);
-            _machine.StepCycles(2_500_000, 1.0);      // završi RAM test ($AA) i uđi u READY
+            _machine.StepCycles(500_000, 1.0); // ulazi u Monitor ('*')
+
+            if (enterBasic)
+            {
+                _machine.EnqueueAutoType("BC\r");
+                _machine.UpdateKeyboardState(_ => false);
+                _machine.StepCycles(500_000, 1.0); // 'MEM SIZE ?'
+
+                _machine.EnqueueAutoType("\r");
+                _machine.UpdateKeyboardState(_ => false);
+                _machine.StepCycles(2_500_000, 1.0); // završi RAM test ($AA) i uđi u READY
+            }
         }
 
         foreach (var (address, bytes) in segments)
@@ -339,7 +345,11 @@ public sealed class OraoEmulatorControl : UserControl
 
         if (autoStart)
         {
-            _machine.EnqueueAutoType($"LNK {execAddress}\r");
+            string cmd = enterBasic
+            ? $"LNK {execAddress}\r"
+            : $"G{execAddress:X4}\r";
+
+            _machine.EnqueueAutoType(cmd);
             _machine.UpdateKeyboardState(_ => false);
         }
 
