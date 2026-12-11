@@ -282,27 +282,33 @@ public sealed class OraoEmulatorControl : UserControl
         _screenControl.Invalidate();
     }
 
-    public void RunBasicCode(string basicSource, bool coldReset = true)
+    public void RunBasicCode(string basicSource, bool coldReset = true, bool autoStart = false)
     {
-        _pressedKeys.Clear();
-        _machine.ClearAutoType();
+        if (string.IsNullOrWhiteSpace(basicSource))
+            return;
 
         if (coldReset)
         {
             _machine.ColdReset();
+            _machine.StepCycles(500_000, 1.0);
+            _machine.EnqueueAutoType("BC\r");
+            _machine.StepCycles(500_000, 1.0);
             _machine.EnqueueAutoType("\r");
+            _machine.StepCycles(500_000, 1.0);
         }
-        else
+
+        string normalized = basicSource
+        .Replace("\r\n", "\r")
+        .Replace("\n", "\r")
+        .TrimEnd('\r');
+
+        _machine.EnqueueAutoType(normalized + "\r");
+
+        if (autoStart)
         {
-            _machine.EnqueueAutoType("NEW\r");
+            _machine.EnqueueAutoType("RUN\r");
         }
 
-        string normalized = basicSource.Replace("\r\n", "\r").Replace("\n", "\r");
-        if (!normalized.EndsWith('\r'))
-            normalized += "\r";
-
-        _machine.EnqueueAutoType(normalized + "RUN\r");
-        _frameClock.Restart();
         SetPaused(false);
         FocusScreen();
     }
