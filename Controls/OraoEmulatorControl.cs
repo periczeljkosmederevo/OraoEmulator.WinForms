@@ -65,6 +65,7 @@ public sealed class OraoEmulatorControl : UserControl
         BackColor = Color.Black;
         ForeColor = Color.FromArgb(225, 225, 225);
         DoubleBuffered = true;
+        Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
 
         _topPanel = new Panel
         {
@@ -77,8 +78,9 @@ public sealed class OraoEmulatorControl : UserControl
         _btnSettings = new NonSelectableButton
         {
             Text = "Podešavanja ▾",
-            Width = 124,
-            Height = 28,
+            AutoSize = true,
+            MinimumSize = new Size(124, 28),
+            Padding = new Padding(8, 0, 8, 0),
             Location = new Point(10, 6)
         };
 
@@ -316,6 +318,7 @@ public sealed class OraoEmulatorControl : UserControl
             // Pusti ROM da dođe do MEM SIZE ? pa potvrdi Enterom i pokreni LNK
             _machine.StepCycles(500_000, 1.0);
             _machine.EnqueueAutoType("\r");
+            _machine.StepCycles(500_000, 1.0); // završi MEM SIZE ? i uđe u READY pre upisa u RAM
         }
 
         foreach (var (addr, bytes) in segments)
