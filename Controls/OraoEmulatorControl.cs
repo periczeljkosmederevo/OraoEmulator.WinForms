@@ -313,28 +313,33 @@ public sealed class OraoEmulatorControl : UserControl
         FocusScreen();
     }
 
-    public void RunMachineCode(IEnumerable<(ushort Address, byte[] Bytes)> segments, ushort execAddress, bool coldReset = true)
+    public void RunMachineCode(
+        IEnumerable<(ushort Address, byte[] Bytes)> segments,
+        ushort execAddress,
+        bool coldReset = true,
+        bool autoStart = true)
     {
-        _pressedKeys.Clear();
-        _machine.ClearAutoType();
-
         if (coldReset)
         {
             _machine.ColdReset();
-            // Pusti ROM da dođe do MEM SIZE ? pa potvrdi Enterom i pokreni LNK
-            _machine.StepCycles(500_000, 1.0);
-            _machine.EnqueueAutoType("\r");
-            _machine.StepCycles(500_000, 1.0); // završi MEM SIZE ? i uđe u READY pre upisa u RAM
+            _machine.StepCycles(500_000, 1.0); // čekaj '*' u Monitoru
+            _machine.EnqueueAutoType("BC\r");   // ulazak u BASIC (Cold start)
+            _machine.StepCycles(500_000, 1.0); // čekaj 'MEM SIZE ?'
+            _machine.EnqueueAutoType("\r");     // potvrdi veličinu memorije
+            _machine.StepCycles(500_000, 1.0); // čekaj READY u BASIC-u
         }
 
-        foreach (var (addr, bytes) in segments)
+        foreach (var (address, bytes) in segments)
         {
             if (bytes.Length > 0)
-                _machine.LoadCodeToMemory(addr, bytes);
+                _machine.LoadCodeToMemory(address, bytes);
         }
 
-        _machine.EnqueueAutoType($"LNK {execAddress}\r");
-        _frameClock.Restart();
+        if (autoStart)
+        {
+            _machine.EnqueueAutoType($"LNK {execAddress}\r");
+        }
+
         SetPaused(false);
         FocusScreen();
     }
